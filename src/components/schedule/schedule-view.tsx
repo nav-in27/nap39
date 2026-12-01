@@ -1,0 +1,1605 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  Flame,
+  LayoutGrid,
+  Loader2,
+  Play,
+  Share2,
+  SkipForward,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+  Zap,
+} from "lucide-react";
+import { cn } from "cn";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { EmptyState } from "@/components/shared/empty-state";
+import { notifyUnlockedAchievements } from "@/components/shared/achievement-toast";
+import { KpiCard } from "@/components/shared/kpi-card";
+import { StatusBadge } from "@/components/shared/status-badge";
+import { useToast } from "@/components/shared/toast-provider";
+import type { StudySessionWithDetails } from "@/lib/db/schedule";
+import type { SubjectWithStats, TopicWithSubject } from "@/lib/db/subjects";
+import type {
+  StudySessionRow,
+  StudySessionStatus,
+  TopicStatus,
+} from "@/lib/db/types";
+import {
+  formatLocalDateIso,
+  type SessionCompletionRewardsResult,
+  type UnlockedAchievementSummary,
+} from "@/lib/gamification";
+import {
+  addDaysIso,
+  type FullDayPlanResult,
+  type PlannedSession,
+  type RecalculationResult,
+  type RecalculationSummary,
+  type StudyPhase,
+  type TimedFullDayBlock,
+  type TimelineBlockKind,
+  type TopicPlannerResult,
+} from "@/lib/scheduler";
+import {
+  PlannerConfigPanel,
+  type PlannerFormState,
+} from "./planner-config-panel";
+import {
+  buildHorizonDays,
+  buildSafeFullDayPlan,
+  buildScheduleKpis,
+  buildWeeklyOverviews,
+  formatIsoShortLabel,
+  formatMinutesLabel,
+} from "./schedule-adapters";
+
+type SessionActionKind = "done" | "missed" | "skip" | "planned";
+
+function mapSavedRowsToDetailed(
+  rows: StudySessionRow[],
+  topics: TopicWithSubject[],
+  subjects: SubjectWithStats[],
+  topicStatusOverrides?: Map<string, TopicStatus>
+): StudySessionWithDetails[] {
+  const topicMap = new Map(topics.map((t) => [t.id, t]));
+  const subjectExamMap = new Map(subjects.map((s) => [s.id, s.exam_date]));
+
+  return rows.map((row) => {
+    const topic = topicMap.get(row.topic_id);
+    const subjectId = topic?.subject_id ?? "";
+    const statusOverride = topicStatusOverrides?.get(row.topic_id);
+    return {
+      ...row,
+      topicName: topic?.name ?? "Study Topic",
+      subjectId,
+      subjectName: topic?.subjectName ?? "Subject",
+      difficulty: topic?.difficulty ?? 3,
+      importance: topic?.importance ?? 3,
+      confidence: topic?.confidence ?? 0,
+      estimatedMinutes: topic?.estimated_minutes ?? row.planned_minutes,
+      topicStatus: statusOverride ?? topic?.status ?? "pending",
+      examDate: subjectId ? (subjectExamMap.get(subjectId) ?? null) : null,
+    };
+  });
+}
+
+function buildPhaseMap(sessions: PlannedSession[]): Map<string, StudyPhase> {
+  const map = new Map<string, StudyPhase>();
+  for (const s of sessions) {
+    map.set(`${s.date}:${s.topicId}`, s.phase);
+  }
+  return map;
+}
+
+interface ScheduleViewProps {
+  subjects: SubjectWithStats[];
+  topics: TopicWithSubject[];
+  initialSessions: StudySessionWithDetails[];
+  todayDate: string;
+  profileXp: number;
+  profileStreak: number;
+  loadError: string | null;
+}
+
+type ScheduleTab = "weekly" | "matrix" | "planner";
+
+const timelineToneClasses: Record<TimelineBlockKind, string> = {
+  study: "bg-primary text-primary-foreground border-primary",
+  college: "bg-surface-sand/75 text-surface-sand-foreground border-surface-sand",
+  meal: "bg-tone-olive text-tone-olive-foreground border-tone-olive",
+  break: "bg-tone-olive/80 text-tone-olive-foreground border-tone-olive/60",
+  commitment:
+    "bg-tone-amber/75 text-tone-amber-foreground border-amber-700/30",
+  free: "bg-muted/75 text-muted-foreground border-border/50",
+};
+
+const phaseToneMap: Record<StudyPhase, "dark" | "amber" | "crimson"> = {
+  learn: "dark",
+  revise: "amber",
+  practice: "crimson",
+};
+
+const DEFAULT_PLANNER_STATE: PlannerFormState = {
+  availableHoursPerDay: 4,
+  maxSessionMinutes: 90,
+  blockedDays: [],
+  fullDay: {
+    wakeTime: "07:00",
+    sleepTime: "23:00",
+    collegeBlocks: [
+      { start: "09:00", end: "14:00", label: "College Lectures & Lab" },
+    ],
+    meals: [
+      { start: "08:00", end: "08:30", label: "Breakfast" },
+      { start: "14:00", end: "14:45", label: "Lunch" },
+      { start: "20:00", end: "20:45", label: "Dinner" },
+    ],
+    commitments: [],
+    breakMinutes: 10,
+    maxSessionMinutes: 90,
+  },
+};
+
+export function ScheduleView({
+  subjects,
+  topics,
+  initialSessions,
+  todayDate,
+  profileXp,
+  profileStreak,
+  loadError,
+}: ScheduleViewProps) {
+  const router = useRouter();
+  const { showToast } = useToast();
+
+  const [activeTab, setActiveTab] = useState<ScheduleTab>("weekly");
+  const [showConfigurator, setShowConfigurator] = useState(
+    initialSessions.length === 0
+  );
+  const [plannerForm, setPlannerForm] = useState<PlannerFormState>(
+    DEFAULT_PLANNER_STATE
+  );
+  const [sessions, setSessions] =
+    useState<StudySessionWithDetails[]>(initialSessions);
+  const [horizonStart, setHorizonStart] = useState(todayDate);
+  const [selectedDate, setSelectedDate] = useState(todayDate);
+  const [matrixExpanded, setMatrixExpanded] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [togglingSessionId, setTogglingSessionId] = useState<string | null>(
+    null
+  );
+  const [xp, setXp] = useState(profileXp);
+  const [streak, setStreak] = useState(profileStreak);
+  const [topicStatusOverrides, setTopicStatusOverrides] = useState<
+    Map<string, TopicStatus>
+  >(() => new Map());
+  const [recalcSummary, setRecalcSummary] =
+    useState<RecalculationSummary | null>(null);
+  const [lastPlanReport, setLastPlanReport] =
+    useState<TopicPlannerResult | null>(null);
+  const [phaseOverrides, setPhaseOverrides] = useState<
+    Map<string, StudyPhase>
+  >(() => new Map());
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareLoading, setShareLoading] = useState(false);
+  const [activeShareToken, setActiveShareToken] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+
+  const horizonDays = buildHorizonDays({
+    startDate: horizonStart,
+    todayDate,
+    sessions,
+    subjects,
+    blockedDays: plannerForm.blockedDays,
+  });
+
+  const fullDayPlan: FullDayPlanResult = buildSafeFullDayPlan(
+    sessions,
+    todayDate,
+    plannerForm.fullDay,
+    phaseOverrides
+  );
+
+  const weeklyOverviews = buildWeeklyOverviews({
+    horizonDays,
+    fullDayPlan,
+  });
+
+  const kpis = buildScheduleKpis({
+    sessions,
+    subjects,
+    fullDayPlan,
+    todayDate,
+  });
+
+  const selectedDaySessions = sessions.filter(
+    (s) => s.planned_date === selectedDate
+  );
+  const selectedDayPlaced = (
+    fullDayPlan.dailyTimeline[selectedDate] ?? []
+  ).filter((b) => b.kind === "study");
+
+  const hasPlanAlerts =
+    !bannerDismissed &&
+    ((lastPlanReport &&
+      (lastPlanReport.droppedTopics.length > 0 ||
+        lastPlanReport.compressedTopics.length > 0 ||
+        lastPlanReport.warnings.length > 0)) ||
+      fullDayPlan.unplacedSessions.length > 0);
+
+  async function handleGenerateSchedule() {
+    if (topics.length === 0) {
+      showToast({
+        variant: "error",
+        title: "No topics to schedule",
+        description: "Add a subject & topics or upload a syllabus first.",
+      });
+      return;
+    }
+
+    setIsGenerating(true);
+    setBannerDismissed(false);
+
+    try {
+      const response = await fetch("/api/schedule/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          availableHoursPerDay: plannerForm.availableHoursPerDay,
+          blockedDays: plannerForm.blockedDays,
+          todayDate,
+          maxSessionMinutes: plannerForm.maxSessionMinutes,
+          fullDay: plannerForm.fullDay,
+          saveToDb: true,
+        }),
+      });
+
+      const payload = (await response.json()) as {
+        error?: string;
+        topicPlan?: TopicPlannerResult;
+        savedSessions?: StudySessionRow[];
+      };
+
+      if (!response.ok || !payload.topicPlan) {
+        throw new Error(payload.error ?? "Could not generate schedule.");
+      }
+
+      const savedRows = payload.savedSessions ?? [];
+      const preservedPast = sessions.filter(
+        (s) => s.status !== "planned" || s.planned_date < todayDate
+      );
+
+      const newDetailed = mapSavedRowsToDetailed(
+        savedRows,
+        topics,
+        subjects,
+        topicStatusOverrides
+      );
+
+      setPhaseOverrides(buildPhaseMap(payload.topicPlan.sessions));
+      setLastPlanReport(payload.topicPlan);
+      setRecalcSummary(null);
+      setSessions([...preservedPast, ...newDetailed]);
+      setHorizonStart(todayDate);
+      setSelectedDate(newDetailed[0]?.planned_date ?? todayDate);
+
+      showToast({
+        variant: "success",
+        title: "Study schedule generated & saved",
+        description:
+          newDetailed.length > 0
+            ? `${newDetailed.length} study blocks scheduled across your active horizon.`
+            : "0 blocks scheduled under current constraints.",
+      });
+
+      router.refresh();
+    } catch (error) {
+      showToast({
+        variant: "error",
+        title: "Schedule generation failed",
+        description:
+          error instanceof Error ? error.message : "Unexpected server error.",
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  }
+
+  async function handleSessionAction(
+    session: StudySessionWithDetails,
+    action: SessionActionKind
+  ) {
+    setTogglingSessionId(session.id);
+
+    try {
+      const localDate = formatLocalDateIso(new Date());
+      const response = await fetch(`/api/schedule/sessions/${session.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          localDate,
+          todayDate,
+          availableHoursPerDay: plannerForm.availableHoursPerDay,
+          blockedDays: plannerForm.blockedDays,
+          maxSessionMinutes: plannerForm.maxSessionMinutes,
+          fullDay: plannerForm.fullDay,
+        }),
+      });
+
+      const payload = (await response.json()) as {
+        error?: string;
+        session?: StudySessionRow;
+        rewards?: SessionCompletionRewardsResult;
+        unlockedAchievements?: UnlockedAchievementSummary[];
+        recalcStartDate?: string;
+        recalculation?: RecalculationResult;
+        insertedSessions?: StudySessionRow[];
+      };
+
+      if (!response.ok || !payload.session) {
+        throw new Error(payload.error ?? "Failed to update session.");
+      }
+
+      const updatedStatus: StudySessionStatus = payload.session.status;
+
+      if (action === "done") {
+        const nextStatusMap = new Map(topicStatusOverrides);
+        if (payload.rewards) {
+          setXp(payload.rewards.nextXp);
+          setStreak(payload.rewards.nextStreak);
+          nextStatusMap.set(session.topic_id, payload.rewards.nextTopicStatus);
+          setTopicStatusOverrides(nextStatusMap);
+        }
+
+        setSessions((prev) =>
+          prev.map((item) => {
+            if (item.id === session.id) {
+              return {
+                ...item,
+                status: updatedStatus,
+                topicStatus:
+                  payload.rewards?.nextTopicStatus ?? item.topicStatus,
+              };
+            }
+            if (item.topic_id === session.topic_id && payload.rewards) {
+              return {
+                ...item,
+                topicStatus: payload.rewards.nextTopicStatus,
+              };
+            }
+            return item;
+          })
+        );
+
+        const goalNote =
+          payload.rewards && payload.rewards.dailyGoalBonusXp > 0
+            ? ` (includes +${payload.rewards.dailyGoalBonusXp} Daily Goal bonus!)`
+            : "";
+
+        const xpNotice =
+          payload.rewards && payload.rewards.xpEarned > 0
+            ? `+${payload.rewards.xpEarned} XP${goalNote} · ${payload.rewards.nextStreak}d streak · Topic: ${payload.rewards.nextTopicStatus.replace("_", " ")}`
+            : `${session.subjectName}: ${session.topicName}`;
+
+        showToast({
+          variant: "success",
+          title: "Session completed",
+          description: xpNotice,
+        });
+        notifyUnlockedAchievements(showToast, payload.unlockedAchievements);
+      } else if (action === "planned") {
+        setSessions((prev) =>
+          prev.map((item) =>
+            item.id === session.id ? { ...item, status: "planned" } : item
+          )
+        );
+        showToast({
+          variant: "info",
+          title: "Session reset to planned",
+          description: `${session.subjectName}: ${session.topicName}`,
+        });
+      } else if (payload.recalculation) {
+        const recalcStart = payload.recalcStartDate ?? todayDate;
+        const replacementRows = mapSavedRowsToDetailed(
+          payload.insertedSessions ?? [],
+          topics,
+          subjects,
+          topicStatusOverrides
+        );
+
+        setSessions((prev) => {
+          const kept = prev
+            .map((item) =>
+              item.id === session.id ? { ...item, status: updatedStatus } : item
+            )
+            .filter(
+              (item) =>
+                item.status !== "planned" || item.planned_date < recalcStart
+            );
+          return [...kept, ...replacementRows];
+        });
+
+        setPhaseOverrides(
+          buildPhaseMap(payload.recalculation.newPlan.sessions)
+        );
+        setLastPlanReport(payload.recalculation.newPlan);
+        setRecalcSummary(payload.recalculation.summary);
+        setBannerDismissed(false);
+
+        showToast({
+          variant: action === "missed" ? "error" : "info",
+          title:
+            action === "missed"
+              ? "Session missed — plan recalculated"
+              : "Session skipped — plan recalculated",
+          description: payload.recalculation.summary.summaryHeadline,
+        });
+      }
+
+      router.refresh();
+    } catch (error) {
+      showToast({
+        variant: "error",
+        title: "Update failed",
+        description:
+          error instanceof Error ? error.message : "Could not save status.",
+      });
+    } finally {
+      setTogglingSessionId(null);
+    }
+  }
+
+  function handleExportCsv() {
+    if (sessions.length === 0) {
+      showToast({
+        variant: "info",
+        title: "Nothing to export yet",
+        description: "Generate a study schedule before exporting.",
+      });
+      return;
+    }
+
+    const header = [
+      "Date",
+      "Subject",
+      "Topic",
+      "Planned Minutes",
+      "Status",
+    ].join(",");
+    const rows = sessions.map((s) =>
+      [
+        s.planned_date,
+        `"${s.subjectName.replaceAll('"', '""')}"`,
+        `"${s.topicName.replaceAll('"', '""')}"`,
+        s.planned_minutes,
+        s.status,
+      ].join(",")
+    );
+
+    const blob = new Blob([[header, ...rows].join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `mot-study-schedule-${todayDate}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleToggleSharePanel() {
+    const nextOpen = !shareOpen;
+    setShareOpen(nextOpen);
+    if (!nextOpen) return;
+
+    setShareLoading(true);
+    setShareError(null);
+    try {
+      const res = await fetch("/api/schedule/share");
+      const payload = (await res.json()) as {
+        error?: string;
+        share?: { token: string } | null;
+      };
+      if (!res.ok) {
+        throw new Error(payload.error ?? "Failed to load share status.");
+      }
+      setActiveShareToken(payload.share?.token ?? null);
+    } catch (error) {
+      setShareError(
+        error instanceof Error ? error.message : "Could not check share link."
+      );
+    } finally {
+      setShareLoading(false);
+    }
+  }
+
+  async function handleCreateShareLink() {
+    setShareLoading(true);
+    setShareError(null);
+    try {
+      const res = await fetch("/api/schedule/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "My AI Study Plan" }),
+      });
+      const payload = (await res.json()) as {
+        error?: string;
+        share?: { token: string };
+      };
+      if (!res.ok || !payload.share) {
+        throw new Error(payload.error ?? "Could not create share link.");
+      }
+      setActiveShareToken(payload.share.token);
+      showToast({
+        variant: "success",
+        title: "Read-only share link created",
+        description: "Anyone with this link can view your study schedule.",
+      });
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : "Failed to create share link.";
+      setShareError(msg);
+      showToast({
+        variant: "error",
+        title: "Share error",
+        description: msg,
+      });
+    } finally {
+      setShareLoading(false);
+    }
+  }
+
+  async function handleRevokeShareLink() {
+    setShareLoading(true);
+    setShareError(null);
+    try {
+      const res = await fetch("/api/schedule/share", { method: "DELETE" });
+      const payload = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(payload.error ?? "Could not revoke share link.");
+      }
+      setActiveShareToken(null);
+      showToast({
+        variant: "info",
+        title: "Share link revoked",
+        description: "The previous public link is no longer accessible.",
+      });
+    } catch (error) {
+      setShareError(
+        error instanceof Error ? error.message : "Failed to revoke share link."
+      );
+    } finally {
+      setShareLoading(false);
+    }
+  }
+
+  async function handleCopyShareUrl(sharePath: string) {
+    try {
+      const fullUrl =
+        typeof window !== "undefined"
+          ? `${window.location.origin}${sharePath}`
+          : sharePath;
+      await navigator.clipboard.writeText(fullUrl);
+      showToast({
+        variant: "success",
+        title: "Share URL copied",
+        description: fullUrl,
+      });
+    } catch {
+      showToast({
+        variant: "info",
+        title: "Copy URL manually",
+        description: sharePath,
+      });
+    }
+  }
+
+  const selectedDateLabel = formatIsoShortLabel(selectedDate);
+
+  return (
+    <div className="space-y-6">
+      {/* Header + Mode Switcher */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+              SCHEDULING ENGINE &amp; FULL-DAY RHYTHM
+            </p>
+            <span className="inline-flex items-center gap-1 rounded-full bg-tone-sage px-2 py-0.5 text-[10px] font-semibold text-tone-sage-foreground tabular-nums">
+              <Zap className="size-3" />
+              {xp} XP
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-tone-amber px-2 py-0.5 text-[10px] font-semibold text-tone-amber-foreground tabular-nums">
+              <Flame className="size-3" />
+              {streak}d streak
+            </span>
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+            Study Schedule &amp; Timetable
+          </h1>
+          <p className="max-w-xl text-sm text-muted-foreground">
+            Deterministic planner combining exam urgency, difficulty, subject interleaving, spaced 20% revision/practice windows, and your college hours.
+          </p>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-border bg-card p-1.5">
+            {[
+              {
+                key: "weekly" as const,
+                label: "Weekly Overview Cards",
+                icon: LayoutGrid,
+              },
+              {
+                key: "matrix" as const,
+                label: "Full-Day Timetable Matrix",
+                icon: Calendar,
+              },
+              {
+                key: "planner" as const,
+                label: "Topic Planner",
+                icon: Clock,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors",
+                    isActive
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  )}
+                >
+                  <Icon className="size-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleToggleSharePanel()}
+              className="rounded-xl bg-card"
+            >
+              <Share2 className="size-3.5" />
+              Share Plan
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleExportCsv}
+              className="rounded-xl bg-card"
+            >
+              <Download className="size-3.5" />
+              Export CSV
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowConfigurator((prev) => !prev)}
+              className="rounded-xl bg-surface-warm"
+            >
+              <SlidersHorizontal className="size-3.5" />
+              {showConfigurator ? "Hide Constraints" : "Configure Constraints"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={isGenerating || topics.length === 0}
+              onClick={handleGenerateSchedule}
+              className="rounded-xl bg-primary text-primary-foreground"
+            >
+              {isGenerating ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="size-3.5" />
+              )}
+              {isGenerating ? "Generating..." : "Generate & Save Plan"}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Read-Only Share Link Drawer */}
+      {shareOpen && (
+        <Card className="rounded-2xl border border-border bg-surface-warm/70 py-4 ring-0">
+          <CardContent className="space-y-3 px-5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold">
+                  Read-Only Study Plan Share Link
+                </h2>
+                <p className="text-[11px] text-muted-foreground">
+                  Random token URL displaying only subject exam dates and study session blocks. Revocable at any time.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close share panel"
+                onClick={() => setShareOpen(false)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-card"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {shareError && (
+              <p className="text-destructive">{shareError}</p>
+            )}
+
+            {shareLoading ? (
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Checking active share token...</span>
+              </div>
+            ) : activeShareToken ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="rounded-xl border border-border bg-card px-3 py-1.5 text-[11px]">
+                  /share/{activeShareToken}
+                </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void handleCopyShareUrl(`/share/${activeShareToken}`)
+                  }
+                  className="h-8 rounded-xl bg-card"
+                >
+                  <Copy className="size-3.5" />
+                  Copy Link
+                </Button>
+                <Button
+                  render={<Link href={`/share/${activeShareToken}`} />}
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-xl bg-card"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Preview
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleRevokeShareLink()}
+                  className="h-8 rounded-xl border-destructive/30 bg-card text-destructive hover:bg-tone-crimson/20"
+                >
+                  <Trash2 className="size-3.5" />
+                  Revoke Link
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleCreateShareLink()}
+                className="rounded-xl bg-primary text-primary-foreground"
+              >
+                <Share2 className="size-3.5" />
+                Generate Read-Only Share Link
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Load Error Banner */}
+      {loadError && (
+        <Card className="rounded-2xl border border-destructive/30 bg-tone-crimson/20 py-4 ring-0">
+          <CardContent className="flex items-start gap-3 px-5 text-xs">
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <div>
+              <p className="font-bold text-destructive">
+                Unable to load saved schedule data
+              </p>
+              <p className="mt-0.5 text-muted-foreground">{loadError}</p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Planner Configurator Drawer / Card */}
+      {showConfigurator && (
+        <PlannerConfigPanel
+          value={plannerForm}
+          todayDate={todayDate}
+          topicCount={topics.length}
+          isGenerating={isGenerating}
+          onChange={setPlannerForm}
+          onGenerate={handleGenerateSchedule}
+        />
+      )}
+
+      {/* Automatic Recalculation Summary Banner */}
+      {recalcSummary && !bannerDismissed && (
+        <Card className="rounded-2xl border border-amber-700/25 bg-surface-warm py-4 ring-0">
+          <CardContent className="flex flex-col gap-3 px-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-tone-amber-foreground">
+                <Wand2 className="size-4" />
+              </span>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge
+                    label={
+                      recalcSummary.triggerReason === "skip"
+                        ? "Skipped & Recalculated"
+                        : "Missed & Recalculated"
+                    }
+                    tone="amber"
+                  />
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    From {recalcSummary.recalcStartDate} ·{" "}
+                    {recalcSummary.newPlannedMinutes}m scheduled
+                  </span>
+                </div>
+
+                <p className="font-semibold leading-relaxed">
+                  {recalcSummary.summaryHeadline}
+                </p>
+
+                <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
+                  {recalcSummary.explanationLines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+
+                {recalcSummary.subjectDeltas.some(
+                  (d) => d.deltaMinutes !== 0
+                ) && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {recalcSummary.subjectDeltas
+                      .filter((d) => d.previousMinutes > 0 || d.newMinutes > 0)
+                      .map((d) => (
+                        <StatusBadge
+                          key={d.subjectId}
+                          label={`${d.subjectName}: ${d.previousMinutes}m → ${d.newMinutes}m`}
+                          tone={d.deltaMinutes < 0 ? "amber" : "outline"}
+                        />
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              aria-label="Dismiss recalculation summary"
+              onClick={() => setBannerDismissed(true)}
+              className="self-end rounded-lg p-1.5 text-muted-foreground hover:bg-card lg:self-start"
+            >
+              <X className="size-4" />
+            </button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Schedule Compression / Dropped / Overflow Report Banner */}
+      {!recalcSummary && hasPlanAlerts && (
+        <Card className="rounded-2xl border border-amber-700/20 bg-tone-amber/55 py-4 ring-0">
+          <CardContent className="flex flex-col gap-3 px-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-tone-amber-foreground">
+                <Sparkles className="size-4" />
+              </span>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge label="Capacity Notice" tone="amber" />
+                  {lastPlanReport && lastPlanReport.compressedTopics.length > 0 && (
+                    <StatusBadge
+                      label={`${lastPlanReport.compressedTopics.length} Compressed`}
+                      tone="outline"
+                    />
+                  )}
+                  {lastPlanReport && lastPlanReport.droppedTopics.length > 0 && (
+                    <StatusBadge
+                      label={`${lastPlanReport.droppedTopics.length} Dropped`}
+                      tone="crimson"
+                    />
+                  )}
+                  {fullDayPlan.unplacedSessions.length > 0 && (
+                    <StatusBadge
+                      label={`${fullDayPlan.unplacedSessions.length} Full-Day Overflow`}
+                      tone="amber"
+                    />
+                  )}
+                </div>
+
+                {lastPlanReport?.warnings.map((warning) => (
+                  <p key={warning} className="leading-relaxed">
+                    {warning}
+                  </p>
+                ))}
+
+                {lastPlanReport && lastPlanReport.droppedTopics.length > 0 && (
+                  <p className="leading-relaxed text-muted-foreground">
+                    <strong className="text-foreground">Dropped topics:</strong>{" "}
+                    {lastPlanReport.droppedTopics
+                      .map(
+                        (d) =>
+                          `${d.subjectName}: ${d.topicName} (${d.plannedMinutesDropped}m)`
+                      )
+                      .join(" · ")}
+                  </p>
+                )}
+
+                {lastPlanReport &&
+                  lastPlanReport.compressedTopics.length > 0 && (
+                    <p className="leading-relaxed text-muted-foreground">
+                      <strong className="text-foreground">
+                        Compressed to fit exam deadline:
+                      </strong>{" "}
+                      {lastPlanReport.compressedTopics
+                        .map(
+                          (c) =>
+                            `${c.topicName} (${c.originalMinutes}m → ${c.scheduledMinutes}m)`
+                        )
+                        .join(" · ")}
+                    </p>
+                  )}
+
+                {fullDayPlan.unplacedSessions.length > 0 && (
+                  <p className="leading-relaxed text-muted-foreground">
+                    <strong className="text-foreground">
+                      Daily time-block overflow:
+                    </strong>{" "}
+                    Requested daily study hours exceed today&apos;s free blocks ({(fullDayPlan.totalFreeMinutesPerDay / 60).toFixed(1)}h free). Lower daily study hours or adjust wake/sleep/commitments.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              aria-label="Dismiss capacity notice"
+              onClick={() => setBannerDismissed(true)}
+              className="self-end rounded-lg p-1.5 text-muted-foreground hover:bg-card lg:self-start"
+            >
+              <X className="size-4" />
+            </button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* No Topics Empty State */}
+      {topics.length === 0 ? (
+        <Card className="rounded-2xl border border-dashed border-border bg-card/80 py-10 ring-0">
+          <CardContent className="flex flex-col items-center justify-center gap-4 text-center">
+            <EmptyState
+              title="No subjects or topics to schedule yet"
+              description="Upload a course syllabus or manually add a subject with an exam date and study topics before running the scheduler."
+            />
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button
+                render={<Link href="/upload" />}
+                size="sm"
+                className="rounded-xl bg-primary text-primary-foreground"
+              >
+                <Upload className="size-3.5" />
+                Upload Syllabus
+              </Button>
+              <Button
+                render={<Link href="/subjects" />}
+                variant="outline"
+                size="sm"
+                className="rounded-xl bg-card"
+              >
+                Add Subject Manually
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : sessions.length === 0 ? (
+        <EmptyState
+          title="Ready to build your personalized study timetable"
+          description="Set your daily study hours, blocked days, and college commitments above, then click Generate & Save Plan."
+          actionLabel={isGenerating ? "Generating..." : "Generate Study Plan"}
+          onAction={handleGenerateSchedule}
+        />
+      ) : (
+        <>
+          {/* KPI Summary Row */}
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {kpis.map((metric) => (
+              <KpiCard key={metric.id} metric={metric} />
+            ))}
+          </div>
+
+          {/* 7-Day Target Horizon Strip */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-bold tracking-wider uppercase">
+                  7-DAY TARGET HORIZON
+                </span>
+                <span className="text-muted-foreground tabular-nums">
+                  · {horizonStart} → {addDaysIso(horizonStart, 6)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setHorizonStart(addDaysIso(horizonStart, -7))}
+                  className="h-7 rounded-lg bg-card px-2 text-xs"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setHorizonStart(todayDate);
+                    setSelectedDate(todayDate);
+                  }}
+                  className="h-7 rounded-lg bg-card px-2.5 text-xs"
+                >
+                  Today
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setHorizonStart(addDaysIso(horizonStart, 7))}
+                  className="h-7 rounded-lg bg-card px-2 text-xs"
+                >
+                  Next
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+              {horizonDays.map((day) => {
+                const isSelected = selectedDate === day.date;
+                const hasExam = day.examSubjects.length > 0;
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    onClick={() => setSelectedDate(day.date)}
+                    className={cn(
+                      "flex flex-col justify-between rounded-2xl border p-3 text-left transition-all",
+                      isSelected
+                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                        : hasExam
+                          ? "border-destructive/40 bg-card text-foreground"
+                          : "border-border bg-card hover:border-ring/60"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
+                      <span>{day.dayShort}</span>
+                      {day.isToday ? (
+                        <StatusBadge
+                          label="TODAY"
+                          tone={isSelected ? "outline" : "dark"}
+                          className={cn(
+                            "h-4 px-1.5 text-[9px]",
+                            isSelected &&
+                              "border-white/20 bg-white/15 text-white"
+                          )}
+                        />
+                      ) : hasExam ? (
+                        <StatusBadge
+                          label="EXAM"
+                          tone="crimson"
+                          className="h-4 px-1.5 text-[9px]"
+                        />
+                      ) : day.isBlocked ? (
+                        <StatusBadge
+                          label="BLOCKED"
+                          tone="amber"
+                          className="h-4 px-1.5 text-[9px]"
+                        />
+                      ) : (
+                        <span className="opacity-70">{day.monthShort}</span>
+                      )}
+                    </div>
+
+                    <p className="mt-1 text-xl font-bold tabular-nums">
+                      {day.dateNum}
+                    </p>
+
+                    <div className="mt-2 flex items-center justify-between text-[11px]">
+                      <span
+                        className={cn(
+                          "truncate",
+                          hasExam && !isSelected
+                            ? "font-semibold text-destructive"
+                            : isSelected
+                              ? "text-primary-foreground/85"
+                              : "text-muted-foreground"
+                        )}
+                      >
+                        {day.sessionCount === 0
+                          ? day.isBlocked
+                            ? "Off Day"
+                            : "Open"
+                          : `${day.sessionCount} ${day.sessionCount === 1 ? "block" : "blocks"}`}
+                      </span>
+                      {day.totalMinutes > 0 && (
+                        <span className="font-semibold tabular-nums">
+                          {day.hoursLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className={cn(
+                        "mt-2 h-1 w-full rounded-full",
+                        hasExam
+                          ? "bg-destructive"
+                          : isSelected
+                            ? "bg-white/40"
+                            : day.totalMinutes > 0
+                              ? "bg-primary/25"
+                              : "bg-muted"
+                      )}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Weekly Overview Cards */}
+          {activeTab === "weekly" && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-xs font-semibold">
+                    Daily Study &amp; Commitment Cards
+                  </span>
+                  <StatusBadge
+                    label={`${sessions.length} Saved Study Blocks`}
+                    tone="amber"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMatrixExpanded((prev) => !prev)}
+                  className="rounded-xl bg-card"
+                >
+                  {matrixExpanded
+                    ? "Hide Full-Day Matrix"
+                    : "Expand Full-Day Matrix"}
+                </Button>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                {weeklyOverviews.map((dayCard) => {
+                  const studyBlocks = dayCard.blocks.filter(
+                    (b) => b.kind === "study"
+                  );
+                  return (
+                    <Card
+                      key={dayCard.date}
+                      onClick={() => setSelectedDate(dayCard.date)}
+                      className={cn(
+                        "cursor-pointer overflow-hidden rounded-2xl border bg-card p-0 ring-0 transition-colors",
+                        selectedDate === dayCard.date
+                          ? "border-primary"
+                          : "border-border hover:border-ring/50"
+                      )}
+                    >
+                      <div className="flex h-full flex-col sm:flex-row">
+                        <div
+                          className={cn(
+                            "flex shrink-0 flex-row items-center justify-between px-4 py-3 sm:w-24 sm:flex-col sm:justify-center sm:py-5",
+                            dayCard.isToday
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-surface-warm text-foreground"
+                          )}
+                        >
+                          <span className="text-base font-extrabold tracking-wide">
+                            {dayCard.dayShort}
+                          </span>
+                          <span className="text-[11px] opacity-75">
+                            {dayCard.dateLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-1 flex-col justify-center gap-2 p-4">
+                          {dayCard.examNames.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {dayCard.examNames.map((exam) => (
+                                <StatusBadge
+                                  key={exam}
+                                  label={`EXAM: ${exam}`}
+                                  tone="crimson"
+                                />
+                              ))}
+                            </div>
+                          )}
+
+                          {studyBlocks.length === 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                              {dayCard.isBlocked
+                                ? "Blocked rest day — no sessions scheduled."
+                                : "No planned study blocks on this day."}
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {studyBlocks.slice(0, 4).map((block) => (
+                                <div
+                                  key={block.id}
+                                  className="flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <span className="font-bold">
+                                      {block.subjectName}
+                                    </span>{" "}
+                                    <span className="text-muted-foreground">
+                                      · {block.topicName}
+                                    </span>
+                                    <div className="text-[11px] text-muted-foreground tabular-nums">
+                                      {block.startTime} – {block.endTime} (
+                                      {block.durationMinutes}m)
+                                    </div>
+                                  </div>
+                                  {block.phase && (
+                                    <StatusBadge
+                                      label={block.phase}
+                                      tone={phaseToneMap[block.phase]}
+                                    />
+                                  )}
+                                </div>
+                              ))}
+                              {studyBlocks.length > 4 && (
+                                <p className="text-[11px] text-muted-foreground">
+                                  +{studyBlocks.length - 4} more blocks
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Full-Day Timetable Matrix */}
+          {((activeTab === "weekly" && matrixExpanded) ||
+            activeTab === "matrix") && (
+            <Card className="rounded-2xl border border-border bg-card py-5 ring-0">
+              <CardContent className="space-y-4 px-5">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold">
+                      Full-Day Timetable Matrix
+                    </h2>
+                    <StatusBadge
+                      label={`Focus: ${selectedDateLabel.dayShort} ${selectedDateLabel.dateNum}`}
+                      tone="dark"
+                    />
+                    <p className="w-full text-xs text-muted-foreground">
+                      Shows college classes, meals, commitments, placed study sessions (&le; {plannerForm.maxSessionMinutes}m), and recovery breaks across your 7-day horizon.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-primary" />
+                      Study Block
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-surface-sand" />
+                      College
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-tone-amber" />
+                      Commitment
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-2 rounded-full bg-tone-olive" />
+                      Meal / Break
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto pb-2">
+                  <div className="grid min-w-[840px] grid-cols-7 gap-2.5">
+                    {weeklyOverviews.map((day) => {
+                      const timeline: TimedFullDayBlock[] =
+                        day.blocks.length > 0
+                          ? day.blocks
+                          : fullDayPlan.freeBlocks.map((fb, idx) => ({
+                              id: `free-${day.date}-${idx}`,
+                              date: day.date,
+                              startTime: fb.startTime,
+                              endTime: fb.endTime,
+                              startMinute: fb.startMinute,
+                              endMinute: fb.endMinute,
+                              durationMinutes: fb.durationMinutes,
+                              kind: "free" as const,
+                              label: "Free Study Window",
+                            }));
+
+                      return (
+                        <div key={day.date} className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDate(day.date)}
+                            className={cn(
+                              "flex w-full items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors",
+                              selectedDate === day.date
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted/80 text-foreground hover:bg-muted"
+                            )}
+                          >
+                            <span>
+                              {day.dayShort} {day.dateLabel}
+                            </span>
+                          </button>
+
+                          <div className="space-y-1.5">
+                            {timeline.map((block) => (
+                              <div
+                                key={block.id}
+                                className={cn(
+                                  "rounded-xl border px-2 py-2 text-[10px]",
+                                  timelineToneClasses[block.kind]
+                                )}
+                              >
+                                <p className="font-bold tabular-nums opacity-85">
+                                  {block.startTime}–{block.endTime}
+                                </p>
+                                <p className="mt-0.5 line-clamp-2 leading-tight font-semibold">
+                                  {block.label}
+                                </p>
+                                {block.phase && (
+                                  <p className="mt-1 text-[9px] uppercase opacity-80">
+                                    {block.phase} · {block.durationMinutes}m
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Selected Day Topic-Wise Sessions */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold">
+                  {selectedDateLabel.dayShort}, {selectedDateLabel.monthShort}{" "}
+                  {selectedDateLabel.dateNum} Study Blocks
+                </h2>
+                <StatusBadge
+                  label={`${selectedDaySessions.length} Scheduled Sessions`}
+                  tone="sage"
+                />
+              </div>
+              <span className="text-xs text-muted-foreground">
+                Mark Done (XP + streak), Missed, or Skip to update &amp; recalculate
+              </span>
+            </div>
+
+            {selectedDaySessions.length === 0 ? (
+              <EmptyState
+                title="No sessions planned on this date"
+                description="Select another highlighted day in the 7-day horizon strip or adjust blocked days and regenerate your schedule."
+              />
+            ) : (
+              <div className="space-y-3">
+                {selectedDaySessions.map((session, idx) => {
+                  const placedBlock = selectedDayPlaced[idx];
+                  const isDone = session.status === "done";
+                  const isMissed = session.status === "missed";
+                  const isSkipped = session.status === "rescheduled";
+                  const isBusy = togglingSessionId === session.id;
+                  const phase = placedBlock?.phase ?? "learn";
+
+                  const statusBadgeLabel = isDone
+                    ? "Completed"
+                    : isMissed
+                      ? "Missed"
+                      : isSkipped
+                        ? "Skipped"
+                        : "Planned";
+                  const statusBadgeTone = isDone
+                    ? "sage"
+                    : isMissed
+                      ? "crimson"
+                      : isSkipped
+                        ? "amber"
+                        : "neutral";
+
+                  return (
+                    <Card
+                      key={session.id}
+                      className="rounded-2xl border border-border bg-card py-4 ring-0"
+                    >
+                      <CardContent className="flex flex-col gap-3 px-5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span
+                            className={cn(
+                              "mt-1 flex size-5 shrink-0 items-center justify-center rounded-md border",
+                              isDone
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : isMissed
+                                  ? "border-destructive bg-tone-crimson/30 text-destructive"
+                                  : isSkipped
+                                    ? "border-amber-700/40 bg-tone-amber/60 text-tone-amber-foreground"
+                                    : "border-border bg-surface-warm/60 text-muted-foreground"
+                            )}
+                          >
+                            {isDone ? (
+                              <Check className="size-3.5" />
+                            ) : isMissed ? (
+                              <X className="size-3.5" />
+                            ) : isSkipped ? (
+                              <SkipForward className="size-3" />
+                            ) : (
+                              <Clock className="size-3" />
+                            )}
+                          </span>
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <StatusBadge
+                                label={session.subjectName}
+                                tone="outline"
+                              />
+                              <StatusBadge
+                                label={phase.toUpperCase()}
+                                tone={phaseToneMap[phase]}
+                              />
+                              <StatusBadge
+                                label={statusBadgeLabel}
+                                tone={statusBadgeTone}
+                              />
+                              <span className="text-muted-foreground tabular-nums">
+                                {placedBlock
+                                  ? `${placedBlock.startTime} – ${placedBlock.endTime}`
+                                  : formatMinutesLabel(session.planned_minutes)}
+                              </span>
+                            </div>
+                            <h3
+                              className={cn(
+                                "text-sm font-bold",
+                                (isDone || isSkipped) &&
+                                  "line-through opacity-65"
+                              )}
+                            >
+                              {session.topicName}
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted-foreground">
+                              <StatusBadge
+                                label={`${session.planned_minutes} mins`}
+                                tone="neutral"
+                              />
+                              <span>
+                                Topic: {session.topicStatus.replace("_", " ")} · Difficulty {session.difficulty}/5 · Confidence {session.confidence}/5
+                              </span>
+                              {session.confidence >= 1 &&
+                                session.confidence <= 2 && (
+                                  <StatusBadge
+                                    label="Weak Topic Boost"
+                                    tone="amber"
+                                  />
+                                )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap shrink-0 items-center gap-1.5 self-end sm:self-center">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isDone ? "secondary" : "default"}
+                            disabled={isBusy || isDone}
+                            onClick={() => handleSessionAction(session, "done")}
+                            className="h-8 rounded-xl px-2.5 text-xs"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : (
+                              <Check className="size-3" />
+                            )}
+                            Done
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy || isMissed}
+                            onClick={() =>
+                              handleSessionAction(session, "missed")
+                            }
+                            className="h-8 rounded-xl border-destructive/30 bg-card px-2.5 text-xs text-destructive hover:bg-tone-crimson/20"
+                          >
+                            <X className="size-3" />
+                            Missed
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy || isSkipped}
+                            onClick={() => handleSessionAction(session, "skip")}
+                            className="h-8 rounded-xl bg-card px-2.5 text-xs"
+                          >
+                            <SkipForward className="size-3" />
+                            Skip
+                          </Button>
+                          <Button
+                            render={<Link href={`/study/${session.topic_id}`} />}
+                            variant="outline"
+                            size="sm"
+                            className="h-8 rounded-xl bg-surface-warm/70 px-2.5 text-xs"
+                          >
+                            <Sparkles className="size-3" />
+                            Notes &amp; Quiz
+                          </Button>
+                          <Button
+                            render={
+                              <Link href={`/subjects/${session.subjectId}`} />
+                            }
+                            variant="outline"
+                            size="sm"
+                            className="h-8 rounded-xl bg-card px-2.5 text-xs"
+                          >
+                            <Play className="size-3 fill-current" />
+                            Subject
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

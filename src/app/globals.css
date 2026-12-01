@@ -1,0 +1,154 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-heading: var(--font-sans);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-surface-warm: var(--surface-warm);
+  --color-surface-sand: var(--surface-sand);
+  --color-surface-sand-foreground: var(--surface-sand-foreground);
+  --color-tone-sage: var(--tone-sage);
+  --color-tone-sage-foreground: var(--tone-sage-foreground);
+  --color-tone-amber: var(--tone-amber);
+  --color-tone-amber-foreground: var(--tone-amber-foreground);
+  --color-tone-crimson: var(--tone-crimson);
+  --color-tone-crimson-foreground: var(--tone-crimson-foreground);
+  --color-tone-olive: var(--tone-olive);
+  --color-tone-olive-foreground: var(--tone-olive-foreground);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  --background: #fbf9f5;
+  --foreground: #221f1a;
+  --card: #ffffff;
+  --card-foreground: #221f1a;
+  --popover: #ffffff;
+  --popover-foreground: #221f1a;
+  --primary: #27241f;
+  --primary-foreground: #faf8f4;
+  --secondary: #f2eee5;
+  --secondary-foreground: #2e2a23;
+  --muted: #f4f0e8;
+  --muted-foreground: #7b7468;
+  --accent: #ece6d8;
+  --accent-foreground: #27241f;
+  --destructive: #9e2a2b;
+  --border: #e7e1d6;
+  --input: #e5dfd3;
+  --ring: #8a7f6e;
+
+  --surface-warm: #f5f1e8;
+  --surface-sand: #dfd3b9;
+  --surface-sand-foreground: #3e3528;
+  --tone-sage: #ebf0e1;
+  --tone-sage-foreground: #4e5a3b;
+  --tone-amber: #f6ecd6;
+  --tone-amber-foreground: #8a6826;
+  --tone-crimson: #f9e6e5;
+  --tone-crimson-foreground: #9e2a2b;
+  --tone-olive: #4a4f3f;
+  --tone-olive-foreground: #faf8f4;
+
+  --radius: 0.75rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #221f1a;
+  --sidebar-primary: #27241f;
+  --sidebar-primary-foreground: #faf8f4;
+  --sidebar-accent: #f4f0e8;
+  --sidebar-accent-foreground: #221f1a;
+  --sidebar-border: #e7e1d6;
+  --sidebar-ring: #8a7f6e;
+}
+
+.dark {
+  --background: #171512;
+  --foreground: #f4f0e8;
+  --card: #201d19;
+  --card-foreground: #f4f0e8;
+  --popover: #201d19;
+  --popover-foreground: #f4f0e8;
+  --primary: #ede6d8;
+  --primary-foreground: #1b1814;
+  --secondary: #2b2721;
+  --secondary-foreground: #f4f0e8;
+  --muted: #292520;
+  --muted-foreground: #a59d90;
+  --accent: #322d26;
+  --accent-foreground: #f4f0e8;
+  --destructive: #d95d5a;
+  --border: #332e27;
+  --input: #332e27;
+  --ring: #a59d90;
+
+  --surface-warm: #27231e;
+  --surface-sand: #443b2c;
+  --surface-sand-foreground: #f0e4cd;
+  --tone-sage: #2b3322;
+  --tone-sage-foreground: #c4d1a8;
+  --tone-amber: #3a301e;
+  --tone-amber-foreground: #ebc983;
+  --tone-crimson: #3e2222;
+  --tone-crimson-foreground: #f29d9a;
+  --tone-olive: #565d49;
+  --tone-olive-foreground: #faf8f4;
+
+  --sidebar: #1d1a16;
+  --sidebar-foreground: #f4f0e8;
+  --sidebar-primary: #ede6d8;
+  --sidebar-primary-foreground: #1b1814;
+  --sidebar-accent: #292520;
+  --sidebar-accent-foreground: #f4f0e8;
+  --sidebar-border: #332e27;
+  --sidebar-ring: #a59d90;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}

@@ -1,0 +1,54 @@
+import { NextResponse } from "next/server";
+import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { ensureUserProfile } from "@/lib/db/profile";
+import { createSubjectSchema } from "@/lib/db/schemas";
+import { listSubjectsWithStats } from "@/lib/db/subjects";
+
+export async function GET() {
+  const auth = await requireApiUser();
+  if (auth.errorResponse) return auth.errorResponse;
+
+  try {
+    await ensureUserProfile(auth.supabase, auth.user);
+    const subjects = await listSubjectsWithStats(auth.supabase, auth.user.id);
+    return NextResponse.json({ subjects });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to load subjects.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  const auth = await requireApiUser();
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const parsed = await parseJsonBody(request, createSubjectSchema);
+  if (parsed.errorResponse) return parsed.errorResponse;
+
+  try {
+    await ensureUserProfile(auth.supabase, auth.user);
+    const { data: subject, error } = await auth.supabase
+      .from("subjects")
+      .insert({
+        user_id: auth.user.id,
+        name: parsed.data.name,
+        exam_date: parsed.data.examDate,
+      })
+      .select("*")
+      .single();
+
+    if (error || !subject) {
+      return NextResponse.json(
+        { error: error?.message ?? "Could not create subject." },
+        { status: 400 }
+      );
+    }
+
+    return NextResponse.json({ subject }, { status: 201 });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to create subject.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

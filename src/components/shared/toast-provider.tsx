@@ -1,0 +1,105 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { cn } from "cn";
+
+export type ToastVariant = "success" | "error" | "info";
+
+export type ToastMessage = {
+  id: string;
+  variant: ToastVariant;
+  title: string;
+  description?: string;
+};
+
+type ShowToastInput = Omit<ToastMessage, "id">;
+
+type ToastContextValue = {
+  showToast: (toast: ShowToastInput) => void;
+};
+
+const ToastContext = createContext<ToastContextValue | null>(null);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (input: ShowToastInput) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setToasts((prev) => [...prev.slice(-3), { ...input, id }]);
+      setTimeout(() => {
+        dismissToast(id);
+      }, 4200);
+    },
+    [dismissToast]
+  );
+
+  return (
+    <ToastContext value={{ showToast }}>
+      {children}
+      <div
+        aria-live="polite"
+        aria-label="Notifications"
+        className="pointer-events-none fixed right-4 bottom-20 z-50 flex w-full max-w-sm flex-col gap-2 sm:bottom-5"
+      >
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            role={toast.variant === "error" ? "alert" : "status"}
+            className={cn(
+              "pointer-events-auto flex items-start gap-2.5 rounded-2xl border bg-card p-3.5 shadow-lg",
+              toast.variant === "success" && "border-tone-sage-foreground/25",
+              toast.variant === "error" && "border-destructive/35",
+              toast.variant === "info" && "border-border"
+            )}
+          >
+            {toast.variant === "success" && (
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-tone-sage-foreground" />
+            )}
+            {toast.variant === "error" && (
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+            )}
+            {toast.variant === "info" && (
+              <Info className="mt-0.5 size-4 shrink-0 text-foreground" />
+            )}
+            <div className="min-w-0 flex-1 text-xs">
+              <p className="font-semibold">{toast.title}</p>
+              {toast.description && (
+                <p className="mt-0.5 text-muted-foreground">
+                  {toast.description}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => dismissToast(toast.id)}
+              className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </ToastContext>
+  );
+}
+
+export function useToast(): ToastContextValue {
+  const ctx = useContext(ToastContext);
+  if (!ctx) {
+    throw new Error("useToast must be used within a ToastProvider.");
+  }
+  return ctx;
+}

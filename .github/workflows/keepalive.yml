@@ -1,0 +1,23 @@
+name: Keep Supabase Free Tier Awake
+
+on:
+  schedule:
+    # Ping /api/keepalive every 3 days at 06:00 UTC so Supabase free tier does not pause after 7 days of inactivity
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping-keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check APP_URL variable is configured
+        run: |
+          if [ -z "${{ vars.APP_URL }}" ]; then
+            echo "Set repository variable APP_URL (e.g. https://your-app.vercel.app) in GitHub Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Ping /api/keepalive endpoint
+        run: |
+          curl --fail --silent --show-error --max-time 20 "${{ vars.APP_URL }}/api/keepalive"
+          echo ""
