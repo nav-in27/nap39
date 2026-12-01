@@ -1,4 +1,5 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseAdminClient } from "./supabase-admin";
 import { listSubjectsWithStats, listUserTopics } from "./subjects";
 import type { Database, StudySessionStatus, TopicStatus } from "./types";
 import {
@@ -456,16 +457,11 @@ export async function getUserProgressDashboardData(
 export async function getPublicSharedStudyPlan(
   token: string
 ): Promise<PublicSharedPlanPayload> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const admin = createSupabaseAdminClient();
 
-  if (!url || !serviceKey) {
+  if (!admin) {
     return { status: "unconfigured" };
   }
-
-  const admin = createClient<Database>(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   const { data: shareRow, error: shareError } = await admin
     .from("study_plan_shares")

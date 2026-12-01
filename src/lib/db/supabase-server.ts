@@ -1,16 +1,39 @@
 import { createServerClient } from "@supabase/ssr";
+import type { AuthModeWithKey, SupabaseContext } from "@supabase/server";
+import {
+  createAdminClient,
+  createContextClient,
+  verifyCredentials,
+} from "@supabase/server/core";
 import { cookies } from "next/headers";
-import { getSupabasePublicEnv } from "./env";
+import { resolveSupabaseServerEnv } from "./supabase-admin";
 import type { Database } from "./types";
 
-/**
- * Creates a per-request Supabase client for Server Components, Route Handlers, and Server Actions.
- */
+function getServerCookieEnv() {
+  const serverEnv = resolveSupabaseServerEnv(process.env);
+  const url = serverEnv?.url ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key =
+    serverEnv?.publishableKeys?.default ??
+    (serverEnv?.publishableKeys
+      ? Object.values(serverEnv.publishableKeys)[0]
+      : undefined) ??
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!url || !key) {
+    throw new Error(
+      "Missing SUPABASE_URL/NEXT_PUBLIC_SUPABASE_URL or publishable key."
+    );
+  }
+
+  return { url, key, serverEnv };
+}
+
 export async function createSupabaseServerClient() {
-  const { url, anonKey } = getSupabasePublicEnv();
+  const { url, key } = getServerCookieEnv();
   const cookieStore = await cookies();
 
-  return createServerClient<Database>(url, anonKey, {
+  return createServerClient<Database>(url, key, {
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -21,9 +44,58 @@ export async function createSupabaseServerClient() {
             cookieStore.set(name, value, options);
           });
         } catch {
-          // Setting cookies is disallowed inside Server Components; route handlers and proxy handle writes.
+          // Called inside a Server Component; middleware/proxy refreshes session cookies.
         }
       },
     },
   });
+}
+
+/**
+ * Composes `@supabase/ssr` session cookies with `@supabase/server/core`
+ * cryptographic JWKS verification and typed RLS + admin clients.
+ */
+export async function createVerifiedSupabaseContext(
+  options: { auth?: AuthModeWithKey | AuthModeWithKey[] } = { auth: "user" }
+): Promise<
+  { data: SupabaseContext<Database>; error: null } | { data: null; error: Error }
+> {
+  const { serverEnv } = getServerCookieEnv();
+  const ssrClient = await createSupabaseServerClient();
+  const {
+    data: { session },
+  } = await ssrClient.auth.getSession();
+  const token = session?.access_token ?? null;
+
+  const { data: auth, error } = await verifyCredentials(
+    { token, apikey: null },
+    { auth: options.auth ?? "user", env: serverEnv ?? undefined }
+  );
+
+  if (error || !auth) {
+    return {
+      data: null,
+      error: error ?? new Error("Credential verification failed."),
+    };
+  }
+
+  const supabase = createContextClient<Database>({
+    auth: { token: auth.token, keyName: auth.keyName },
+    env: serverEnv ?? undefined,
+  });
+  const supabaseAdmin = createAdminClient<Database>({
+    env: serverEnv ?? undefined,
+  });
+
+  return {
+    data: {
+      supabase,
+      supabaseAdmin,
+      userClaims: auth.userClaims,
+      jwtClaims: auth.jwtClaims,
+      authMode: auth.authMode,
+      ...(auth.keyName ? { authKeyName: auth.keyName } : {}),
+    },
+    error: null,
+  };
 }

@@ -1,12 +1,11 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
-import { getSupabasePublicEnv, isSupabaseConfigured } from "@/lib/db/env";
-import type { Database } from "@/lib/db/types";
+import { createSupabasePublicServerClient } from "@/lib/db/supabase-admin";
 
 export async function GET() {
   const checkedAt = new Date().toISOString();
+  const supabase = createSupabasePublicServerClient(process.env);
 
-  if (!isSupabaseConfigured()) {
+  if (!supabase) {
     return NextResponse.json(
       {
         ok: false,
@@ -19,11 +18,6 @@ export async function GET() {
   }
 
   try {
-    const { url, anonKey } = getSupabasePublicEnv();
-    const supabase = createClient<Database>(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-
     const { error } = await supabase.from("subjects").select("id").limit(1);
     if (error) {
       return NextResponse.json(
