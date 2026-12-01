@@ -33,11 +33,12 @@ import type { HistoryData, HistoryRecord } from "@/lib/mock";
 
 interface HistoryViewProps {
   data: HistoryData;
+  loadError?: string | null;
 }
 
 type DateScope = "all" | "today" | "week" | "month";
 
-export function HistoryView({ data }: HistoryViewProps) {
+export function HistoryView({ data, loadError = null }: HistoryViewProps) {
   const [semester, setSemester] = useState(data.semesterOptions[0]);
   const [searchQuery, setSearchQuery] = useState("");
   const [dateScope, setDateScope] = useState<DateScope>("all");
@@ -115,11 +116,20 @@ export function HistoryView({ data }: HistoryViewProps) {
           <Button
             type="button"
             size="sm"
-            onClick={() =>
+            onClick={() => {
+              const blob = new Blob([JSON.stringify(filteredRecords, null, 2)], {
+                type: "application/json",
+              });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "mot-study-history.json";
+              link.click();
+              URL.revokeObjectURL(url);
               setExportNotice(
-                "Mock audit log CSV/JSON export prepared (Stage 3 UI preview)."
-              )
-            }
+                `Exported ${filteredRecords.length} history record${filteredRecords.length === 1 ? "" : "s"} to mot-study-history.json.`
+              );
+            }}
             className="h-9 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"
           >
             <Download className="size-3.5" />
@@ -127,6 +137,15 @@ export function HistoryView({ data }: HistoryViewProps) {
           </Button>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/25 bg-tone-crimson px-4 py-3 text-xs font-medium text-tone-crimson-foreground"
+        >
+          {loadError}
+        </div>
+      )}
 
       {exportNotice && (
         <div className="rounded-xl border border-border bg-tone-sage px-4 py-2 text-xs font-medium text-tone-sage-foreground">
@@ -187,7 +206,7 @@ export function HistoryView({ data }: HistoryViewProps) {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {[
               { key: "all" as const, label: "All Time" },
-              { key: "today" as const, label: "Today (Nov 12)" },
+              { key: "today" as const, label: "Today" },
               { key: "week" as const, label: "This Week" },
               { key: "month" as const, label: "Past 30 Days" },
             ].map((pill) => (

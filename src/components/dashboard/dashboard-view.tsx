@@ -30,20 +30,26 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { notifyUnlockedAchievements } from "@/components/shared/achievement-toast";
 import { StudyHeroArt } from "@/components/dashboard/study-hero-art";
 import { useToast } from "@/components/shared/toast-provider";
+import type { StudySessionWithDetails } from "@/lib/db/schedule";
 import type { SubjectWithStats, TopicWithSubject } from "@/lib/db/subjects";
 import type { TopicStatus } from "@/lib/db/types";
 import type { UnlockedAchievementSummary } from "@/lib/gamification";
 import type { DashboardData, KpiMetric } from "@/lib/mock";
-import type {
-  RevisionWithTopicContext,
-  WeakTopicReport,
+import {
+  addDaysIso,
+  parseIsoDateUtc,
+  type RevisionWithTopicContext,
+  type WeakTopicReport,
 } from "@/lib/scheduler";
 
 interface DashboardViewProps {
   data: DashboardData;
   userName: string;
+  profileXp: number;
+  profileStreak: number;
   subjects: SubjectWithStats[];
   topics: TopicWithSubject[];
+  sessions: StudySessionWithDetails[];
   initialDueRevisions: RevisionWithTopicContext[];
   weakTopics: WeakTopicReport[];
   todayDate: string;
@@ -64,8 +70,11 @@ function daysUntil(dateStr: string | null, todayDate: string): number | null {
 export function DashboardView({
   data,
   userName,
+  profileXp,
+  profileStreak,
   subjects,
   topics: initialTopics,
+  sessions,
   initialDueRevisions,
   weakTopics,
   todayDate,
@@ -80,7 +89,6 @@ export function DashboardView({
     useState<RevisionWithTopicContext[]>(initialDueRevisions);
   const [busyRevisionId, setBusyRevisionId] = useState<string | null>(null);
   const [busyTopicId, setBusyTopicId] = useState<string | null>(null);
-  const [goalBanner, setGoalBanner] = useState<string | null>(null);
 
   const firstName = userName.split(/\s+/)[0] || "Student";
 
@@ -126,6 +134,7 @@ export function DashboardView({
     const plannedHrs = (
       topics.reduce((acc, t) => acc + t.estimated_minutes, 0) / 60
     ).toFixed(1);
+    const doneSessionsCount = sessions.filter((s) => s.status === "done").length;
 
     return [
       {
@@ -136,7 +145,14 @@ export function DashboardView({
         helperRight: `${pct}%`,
         progressPercent: pct,
       },
-      data.kpis[1],
+      {
+        ...data.kpis[1],
+        label: "Study Streak & XP",
+        value: `${profileStreak}`,
+        unit: "days",
+        helper: `${profileXp} total XP`,
+        helperRight: `${doneSessionsCount} sessions done`,
+      },
       {
         ...data.kpis[2],
         value: String(done),
@@ -149,17 +165,142 @@ export function DashboardView({
         ...data.kpis[3],
         value: String(total),
         unit: "topics",
-        helper: `${pendingTopics.length} remaining`,
+        helper: `${dueRevisions.length} rev due · ${weakTopics.length} weak`,
         helperRight: `${completedTopics.length} completed`,
       },
     ];
   }, [
     completedTopics.length,
     data.kpis,
-    pendingTopics.length,
+    dueRevisions.length,
+    profileStreak,
+    profileXp,
+    sessions,
     subjects.length,
     topics,
+    weakTopics.length,
   ]);
+
+  const liveRemainingTime = useMemo(() => {
+    const doneMinutes = sessions
+      .filter((s) => s.status === "done")
+      .reduce((sum, s) => sum + s.planned_minutes, 0);
+    const plannedMinutes = sessions
+      .filter((s) => s.status === "planned")
+      .reduce((sum, s) => sum + s.planned_minutes, 0);
+    const missedMinutes = sessions
+      .filter((s) => s.status === "missed")
+      .reduce((sum, s) => sum + s.planned_minutes, 0);
+
+    const topicFallbackMinutes = topics.reduce(
+      (sum, t) => sum + t.estimated_minutes,
+      0
+    );
+    const completedTopicMinutes = completedTopics.reduce(
+      (sum, t) => sum + t.estimated_minutes,
+      0
+    );
+
+    const completedHours =
+      sessions.length > 0 ? doneMinutes / 60 : completedTopicMinutes / 60;
+    const totalTargetHours =
+      sessions.length > 0
+        ? (doneMinutes + plannedMinutes) / 60
+        : topicFallbackMinutes / 60;
+    const leftHours = Math.max(0, totalTargetHours - completedHours);
+
+    return {
+      completedHours,
+      leftHours: Number(leftHours.toFixed(1)),
+      targetHours: Number(totalTargetHours.toFixed(1)),
+      segments: [
+        {
+          label: "Completed",
+          detail: `${(doneMinutes / 60).toFixed(1)}h`,
+          tone: "muted" as const,
+        },
+        {
+          label: "Planned",
+          detail: `${(plannedMinutes / 60).toFixed(1)}h`,
+          tone: "amber" as const,
+        },
+        {
+          label: "Missed",
+          detail: `${(missedMinutes / 60).toFixed(1)}h`,
+          tone: "muted" as const,
+        },
+      ],
+    };
+  }, [completedTopics, sessions, topics]);
+
+  const liveWeeklyAnalytics = useMemo(() => {
+    const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const minutesByDate = new Map<string, number>();
+    for (const session of sessions) {
+      const prev = minutesByDate.get(session.planned_date) ?? 0;
+      minutesByDate.set(session.planned_date, prev + session.planned_minutes);
+    }
+
+    const days = Array.from({ length: 7 }, (_, idx) => {
+      const iso = addDaysIso(todayDate, idx - 6);
+      const dt = parseIsoDateUtc(iso);
+      const dayLabel = weekdayNames[dt.getUTCDay()] ?? iso.slice(5);
+      const hrs = Number(((minutesByDate.get(iso) ?? 0) / 60).toFixed(1));
+      return {
+        day: dayLabel,
+        fullDay: iso,
+        hours: hrs,
+        isProjected: false,
+      };
+    });
+
+    const maxHours = Math.max(...days.map((d) => d.hours), 0);
+    const bars = days.map((d) => ({
+      ...d,
+      isPeak: maxHours > 0 && d.hours === maxHours,
+    }));
+
+    const totalHrs = days.reduce((sum, d) => sum + d.hours, 0);
+    const peak = bars.find((d) => d.isPeak);
+
+    return {
+      bars,
+      totalHours: `${totalHrs.toFixed(1)}h this week`,
+      dailyAvg: `Avg ${(totalHrs / 7).toFixed(1)}h / day`,
+      peakDay: peak ? `Peak: ${peak.day} (${peak.hours}h)` : "No sessions yet",
+    };
+  }, [sessions, todayDate]);
+
+  const liveAiSuggestion = useMemo(() => {
+    if (weakTopics.length > 0) {
+      const top = weakTopics[0];
+      return {
+        badge: "Weak Topic Focus",
+        title: "Priority Action",
+        body: `Revisit "${top.name}" (${top.subjectName}) — current confidence is ${top.confidence}/5. Open flashcards or take a 5-question quiz.`,
+      };
+    }
+    if (dueRevisions.length > 0) {
+      const nextRev = dueRevisions[0];
+      return {
+        badge: `${dueRevisions.length} Due Today`,
+        title: "Spaced Repetition",
+        body: `Complete your Day +${nextRev.intervalDays} review for "${nextRev.topicName}" to keep retention sharp.`,
+      };
+    }
+    if (primarySubject && primaryDaysLeft !== null && primaryDaysLeft >= 0) {
+      return {
+        badge: `${primaryDaysLeft}d to Exam`,
+        title: "Exam Readiness",
+        body: `Generate or update your study sessions in Schedule for ${primarySubject.name} (${primarySubject.completedTopics}/${primarySubject.totalTopics} topics done).`,
+      };
+    }
+    return {
+      badge: "Getting Started",
+      title: "Next Step",
+      body: "Create a subject and upload a syllabus PDF to auto-extract units, topics, and an adaptive exam schedule.",
+    };
+  }, [dueRevisions, primaryDaysLeft, primarySubject, weakTopics]);
 
   async function toggleTopicDone(topic: TopicWithSubject) {
     const isDone = topic.status === "done" || topic.status === "revised";
@@ -263,13 +404,16 @@ export function DashboardView({
   }
 
   const remainingRatio =
-    data.remainingTime.targetHours > 0
-      ? data.remainingTime.completedHours / data.remainingTime.targetHours
+    liveRemainingTime.targetHours > 0
+      ? liveRemainingTime.completedHours / liveRemainingTime.targetHours
       : 0;
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference * (1 - remainingRatio);
-  const maxBarHours = Math.max(...data.weeklyBars.map((b) => b.hours), 1);
+  const maxBarHours = Math.max(
+    ...liveWeeklyAnalytics.bars.map((b) => b.hours),
+    1
+  );
 
   return (
     <div className="space-y-6">
@@ -319,25 +463,14 @@ export function DashboardView({
                   Manage Subjects &amp; Topics
                 </Button>
                 <Button
-                  type="button"
+                  render={<Link href="/schedule" />}
                   variant="outline"
-                  onClick={() =>
-                    setGoalBanner(
-                      "Adaptive daily scheduling connects in Stage 5."
-                    )
-                  }
                   className="h-9.5 rounded-xl bg-surface-warm/60 px-4 text-xs font-medium"
                 >
                   <SlidersHorizontal className="size-3.5" />
                   {data.hero.secondaryAction}
                 </Button>
               </div>
-
-              {goalBanner && (
-                <p className="rounded-xl bg-muted px-3 py-2 text-xs text-muted-foreground">
-                  {goalBanner}
-                </p>
-              )}
             </div>
           </CardContent>
         </Card>
@@ -916,7 +1049,7 @@ export function DashboardView({
                   </svg>
                   <div className="absolute text-center">
                     <p className="text-xl font-bold leading-none tabular-nums">
-                      {data.remainingTime.leftHours}
+                      {liveRemainingTime.leftHours}
                     </p>
                     <p className="mt-1 text-[9px] font-semibold tracking-wider text-muted-foreground uppercase">
                       HRS LEFT
@@ -931,7 +1064,7 @@ export function DashboardView({
                       Completed
                     </span>
                     <span className="font-semibold tabular-nums">
-                      {data.remainingTime.completedHours.toFixed(1)} hrs
+                      {liveRemainingTime.completedHours.toFixed(1)} hrs
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -940,7 +1073,7 @@ export function DashboardView({
                       Remaining
                     </span>
                     <span className="font-semibold tabular-nums">
-                      {data.remainingTime.leftHours.toFixed(1)} hrs
+                      {liveRemainingTime.leftHours.toFixed(1)} hrs
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -949,7 +1082,7 @@ export function DashboardView({
                       Target Total
                     </span>
                     <span className="font-semibold tabular-nums">
-                      {data.remainingTime.targetHours.toFixed(1)} hrs
+                      {liveRemainingTime.targetHours.toFixed(1)} hrs
                     </span>
                   </div>
                 </div>
@@ -960,7 +1093,7 @@ export function DashboardView({
                   SESSION BREAKDOWN
                 </p>
                 <div className="grid grid-cols-3 gap-2">
-                  {data.remainingTime.segments.map((seg) => (
+                  {liveRemainingTime.segments.map((seg) => (
                     <div
                       key={seg.label}
                       className={cn(
@@ -987,17 +1120,17 @@ export function DashboardView({
                 <div>
                   <h2 className="text-base font-bold">Weekly Study Analytics</h2>
                   <p className="text-xs text-muted-foreground">
-                    Logged hours per day
+                    Logged &amp; planned hours per day
                   </p>
                 </div>
                 <StatusBadge
-                  label={data.weeklySummary.totalHours}
+                  label={liveWeeklyAnalytics.totalHours}
                   tone="neutral"
                 />
               </div>
 
               <div className="flex h-36 items-end justify-between gap-2 pt-5">
-                {data.weeklyBars.map((bar, idx) => {
+                {liveWeeklyAnalytics.bars.map((bar, idx) => {
                   const heightPercent = Math.round(
                     (bar.hours / maxBarHours) * 100
                   );
@@ -1035,10 +1168,10 @@ export function DashboardView({
               </div>
 
               <div className="flex items-center justify-between border-t border-border pt-3 text-[11px] text-muted-foreground">
-                <span>{data.weeklySummary.dailyAvg}</span>
+                <span>{liveWeeklyAnalytics.dailyAvg}</span>
                 <span className="inline-flex items-center gap-1 font-medium text-foreground">
                   <Trophy className="size-3 text-tone-amber-foreground" />
-                  {data.weeklySummary.peakDay}
+                  {liveWeeklyAnalytics.peakDay}
                 </span>
               </div>
             </CardContent>
@@ -1052,12 +1185,12 @@ export function DashboardView({
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-bold tracking-wider uppercase">
-                    {data.aiSuggestion.title}
+                    {liveAiSuggestion.title}
                   </span>
-                  <StatusBadge label={data.aiSuggestion.badge} tone="sage" />
+                  <StatusBadge label={liveAiSuggestion.badge} tone="sage" />
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {data.aiSuggestion.body}
+                  {liveAiSuggestion.body}
                 </p>
               </div>
             </CardContent>

@@ -381,9 +381,12 @@ export function AppShell({
                       <code className="font-mono font-semibold">
                         public.subjects
                       </code>
-                      ) do not exist yet. Run these 4 SQL files in order inside
-                      your Supabase Dashboard &rarr; <strong>SQL Editor</strong>
-                      :
+                      ) do not exist yet. Paste{" "}
+                      <code className="font-mono font-semibold">
+                        supabase/setup_all_tables.sql
+                      </code>{" "}
+                      (or run these 4 migrations in order) in Supabase Dashboard
+                      &rarr; <strong>SQL Editor</strong>:
                     </p>
                     <ol className="list-inside list-decimal space-y-0.5 font-mono text-[11px] opacity-95">
                       <li>supabase/migrations/001_init.sql</li>

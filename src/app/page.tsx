@@ -8,6 +8,10 @@ import {
   listUserWeakTopics,
 } from "@/lib/db/revisions";
 import {
+  listUserStudySessions,
+  type StudySessionWithDetails,
+} from "@/lib/db/schedule";
+import {
   listSubjectsWithStats,
   listUserTopics,
   type SubjectWithStats,
@@ -30,6 +34,7 @@ async function DashboardContent() {
   const todayDate = formatUtcDateIso(new Date());
   let subjects: SubjectWithStats[] = [];
   let topics: TopicWithSubject[] = [];
+  let sessions: StudySessionWithDetails[] = [];
   let dueRevisions: RevisionWithTopicContext[] = [];
   let weakTopics: WeakTopicReport[] = [];
   let loadError: string | null = null;
@@ -37,15 +42,22 @@ async function DashboardContent() {
   if (!auth.schemaMissing) {
     try {
       const supabase = await createSupabaseServerClient();
-      const [loadedSubjects, loadedTopics, revSummary, loadedWeak] =
-        await Promise.all([
-          listSubjectsWithStats(supabase, auth.user.id),
-          listUserTopics(supabase, auth.user.id),
-          listUserRevisionsWithContext(supabase, auth.user.id, todayDate),
-          listUserWeakTopics(supabase, auth.user.id),
-        ]);
+      const [
+        loadedSubjects,
+        loadedTopics,
+        loadedSessions,
+        revSummary,
+        loadedWeak,
+      ] = await Promise.all([
+        listSubjectsWithStats(supabase, auth.user.id),
+        listUserTopics(supabase, auth.user.id),
+        listUserStudySessions(supabase, auth.user.id),
+        listUserRevisionsWithContext(supabase, auth.user.id, todayDate),
+        listUserWeakTopics(supabase, auth.user.id),
+      ]);
       subjects = loadedSubjects;
       topics = loadedTopics;
+      sessions = loadedSessions;
       dueRevisions = revSummary.dueRevisions;
       weakTopics = loadedWeak;
     } catch (error) {
@@ -58,8 +70,11 @@ async function DashboardContent() {
     <DashboardView
       data={dashboardData}
       userName={auth.profile.name}
+      profileXp={auth.profile.xp}
+      profileStreak={auth.profile.streak}
       subjects={subjects}
       topics={topics}
+      sessions={sessions}
       initialDueRevisions={dueRevisions}
       weakTopics={weakTopics}
       todayDate={todayDate}
