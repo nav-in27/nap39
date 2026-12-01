@@ -16,12 +16,14 @@ async function UploadContent() {
   let subjects: SubjectWithStats[] = [];
   let loadError: string | null = null;
 
-  try {
-    const supabase = await createSupabaseServerClient();
-    subjects = await listSubjectsWithStats(supabase, auth.user.id);
-  } catch (error) {
-    loadError =
-      error instanceof Error ? error.message : "Failed to load subjects.";
+  if (!auth.schemaMissing) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      subjects = await listSubjectsWithStats(supabase, auth.user.id);
+    } catch (error) {
+      loadError =
+        error instanceof Error ? error.message : "Failed to load subjects.";
+    }
   }
 
   return (

@@ -52,11 +52,10 @@ interface DashboardViewProps {
 
 type TopicFilterTab = "pending" | "high" | "done";
 
-function daysUntil(dateStr: string | null): number | null {
+function daysUntil(dateStr: string | null, todayDate: string): number | null {
   if (!dateStr) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const target = new Date(`${dateStr}T00:00:00`);
+  const today = new Date(`${todayDate}T00:00:00Z`);
+  const target = new Date(`${dateStr}T00:00:00Z`);
   return Math.ceil(
     (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
   );
@@ -109,15 +108,15 @@ export function DashboardView({
   const upcomingSubjects = useMemo(
     () =>
       subjects.filter((s) => {
-        const d = daysUntil(s.exam_date);
+        const d = daysUntil(s.exam_date, todayDate);
         return d !== null && d >= 0;
       }),
-    [subjects]
+    [subjects, todayDate]
   );
   const primarySubject = upcomingSubjects[0] ?? subjects[0] ?? null;
   const nextSubject = upcomingSubjects[1] ?? subjects[1] ?? null;
   const primaryDaysLeft = primarySubject
-    ? daysUntil(primarySubject.exam_date)
+    ? daysUntil(primarySubject.exam_date, todayDate)
     : null;
 
   const liveKpis: KpiMetric[] = useMemo(() => {

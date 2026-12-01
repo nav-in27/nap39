@@ -17,6 +17,10 @@ async function StudyTopicContent({ params }: PageProps) {
     redirect("/login");
   }
 
+  if (auth.schemaMissing) {
+    return null;
+  }
+
   const { topicId } = await params;
   const parsedId = uuidParamSchema.safeParse(topicId);
   if (!parsedId.success) {

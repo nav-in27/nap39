@@ -20,6 +20,14 @@ async function SubjectDetailContent({ id }: { id: string }) {
     redirect("/login");
   }
 
+  if (auth.schemaMissing) {
+    return (
+      <Button render={<Link href="/" />} variant="outline">
+        Back to Dashboard
+      </Button>
+    );
+  }
+
   const parsedId = uuidParamSchema.safeParse(id);
   if (!parsedId.success) {
     return (

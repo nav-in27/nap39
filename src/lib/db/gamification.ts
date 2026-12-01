@@ -54,9 +54,30 @@ export interface ConfidenceHeatmapGroup {
   }>;
 }
 
-export interface UserAchievementStatus extends AchievementDefinition {
+export interface UserAchievementStatus
+  extends Omit<AchievementDefinition, "isEligible"> {
   unlocked: boolean;
   unlockedAt: string | null;
+}
+
+/**
+ * Serializes catalog achievements without non-serializable predicate functions
+ * so payloads cross the React Server -> Client Component boundary cleanly.
+ */
+export function buildUserAchievementStatuses(
+  unlockedMap: ReadonlyMap<string, string> = new Map()
+): UserAchievementStatus[] {
+  return ACHIEVEMENT_CATALOG.map((def) => ({
+    code: def.code,
+    title: def.title,
+    description: def.description,
+    xpReward: def.xpReward,
+    category: def.category,
+    icon: def.icon,
+    requirementHint: def.requirementHint,
+    unlocked: unlockedMap.has(def.code),
+    unlockedAt: unlockedMap.get(def.code) ?? null,
+  }));
 }
 
 export interface ProgressDashboardPayload {
@@ -418,16 +439,7 @@ export async function getUserProgressDashboardData(
   const unlockedMap = new Map(
     (achRes.data ?? []).map((row) => [row.code, row.unlocked_at])
   );
-  const achievements: UserAchievementStatus[] = ACHIEVEMENT_CATALOG.map(
-    (def) => {
-      const unlockedAt = unlockedMap.get(def.code) ?? null;
-      return {
-        ...def,
-        unlocked: unlockedMap.has(def.code),
-        unlockedAt,
-      };
-    }
-  );
+  const achievements = buildUserAchievementStatuses(unlockedMap);
 
   const completedMinutesToday = sessions
     .filter((s) => s.status === "done" && s.planned_date === localDate)

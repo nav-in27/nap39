@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   BookOpen,
@@ -11,6 +12,7 @@ import {
   Calendar,
   CheckSquare,
   CloudUpload,
+  Database,
   GraduationCap,
   History,
   LayoutGrid,
@@ -19,6 +21,7 @@ import {
   Menu,
   Moon,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -48,10 +51,16 @@ const navIcons: Record<NavIconKey, typeof LayoutGrid> = {
 interface AppShellProps {
   data: AppShellData;
   profile: AuthenticatedProfile | null;
+  schemaMissing?: boolean;
   children: ReactNode;
 }
 
-export function AppShell({ data, profile, children }: AppShellProps) {
+export function AppShell({
+  data,
+  profile,
+  schemaMissing = false,
+  children,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { showToast } = useToast();
@@ -348,6 +357,55 @@ export function AppShell({ data, profile, children }: AppShellProps) {
         </header>
 
         <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:pb-10">
+          {schemaMissing && (
+            <div
+              role="alert"
+              className="mb-6 rounded-2xl border border-amber-700/30 bg-tone-amber/75 p-4 text-xs text-tone-amber-foreground shadow-xs"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-amber-950/10">
+                    <Database className="size-4" />
+                  </span>
+                  <div className="space-y-1.5">
+                    <p className="flex items-center gap-1.5 text-sm font-semibold">
+                      <AlertTriangle className="size-3.5 shrink-0" />
+                      Supabase database migrations required
+                    </p>
+                    <p className="leading-relaxed opacity-90">
+                      Connected to Supabase Auth, but core tables (such as{" "}
+                      <code className="font-mono font-semibold">
+                        public.profiles
+                      </code>{" "}
+                      and{" "}
+                      <code className="font-mono font-semibold">
+                        public.subjects
+                      </code>
+                      ) do not exist yet. Run these 4 SQL files in order inside
+                      your Supabase Dashboard &rarr; <strong>SQL Editor</strong>
+                      :
+                    </p>
+                    <ol className="list-inside list-decimal space-y-0.5 font-mono text-[11px] opacity-95">
+                      <li>supabase/migrations/001_init.sql</li>
+                      <li>supabase/migrations/002_pyq_trgm.sql</li>
+                      <li>supabase/migrations/003_share_links.sql</li>
+                      <li>supabase/migrations/004_llm_rate_limit_and_usage.sql</li>
+                    </ol>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => router.refresh()}
+                  className="shrink-0 rounded-xl border-amber-900/20 bg-background/85 text-xs font-semibold hover:bg-background"
+                >
+                  <RefreshCw className="size-3.5" />
+                  Recheck Connection
+                </Button>
+              </div>
+            </div>
+          )}
           {children}
         </main>
       </div>

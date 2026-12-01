@@ -7,7 +7,11 @@ export async function ShellLoader({ children }: { children: ReactNode }) {
   const authContext = await getAuthenticatedProfile();
 
   return (
-    <AppShell data={appShellData} profile={authContext?.profile ?? null}>
+    <AppShell
+      data={appShellData}
+      profile={authContext?.profile ?? null}
+      schemaMissing={authContext?.schemaMissing ?? false}
+    >
       {children}
     </AppShell>
   );

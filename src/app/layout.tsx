@@ -19,7 +19,7 @@ export default function RootLayout({
       <body className="min-h-full font-sans">
         <ToastProvider>
           <Suspense
-            fallback={<div className="min-h-screen bg-background">{children}</div>}
+            fallback={<div className="min-h-screen bg-background" />}
           >
             <ShellLoader>{children}</ShellLoader>
           </Suspense>

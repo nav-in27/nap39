@@ -26,15 +26,17 @@ async function TasksContent({ searchParams }: PageProps) {
   let topics: TopicWithSubject[] = [];
   let loadError: string | null = null;
 
-  try {
-    const supabase = await createSupabaseServerClient();
-    [subjects, topics] = await Promise.all([
-      listSubjectsWithStats(supabase, auth.user.id),
-      listUserTopics(supabase, auth.user.id),
-    ]);
-  } catch (error) {
-    loadError =
-      error instanceof Error ? error.message : "Failed to load topics.";
+  if (!auth.schemaMissing) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      [subjects, topics] = await Promise.all([
+        listSubjectsWithStats(supabase, auth.user.id),
+        listUserTopics(supabase, auth.user.id),
+      ]);
+    } catch (error) {
+      loadError =
+        error instanceof Error ? error.message : "Failed to load topics.";
+    }
   }
 
   return (

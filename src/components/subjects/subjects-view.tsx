@@ -25,19 +25,22 @@ import type { SubjectWithStats } from "@/lib/db/subjects";
 
 interface SubjectsViewProps {
   initialSubjects: SubjectWithStats[];
+  todayDate: string;
   loadError?: string | null;
 }
 
-function getExamCountdownLabel(examDate: string | null): {
+function getExamCountdownLabel(
+  examDate: string | null,
+  todayDate: string
+): {
   label: string;
   tone: "neutral" | "amber" | "sage" | "crimson";
 } {
   if (!examDate) {
     return { label: "No exam date", tone: "neutral" };
   }
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const target = new Date(`${examDate}T00:00:00`);
+  const today = new Date(`${todayDate}T00:00:00Z`);
+  const target = new Date(`${examDate}T00:00:00Z`);
   const diffDays = Math.ceil(
     (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
   );
@@ -58,6 +61,7 @@ function getExamCountdownLabel(examDate: string | null): {
 
 export function SubjectsView({
   initialSubjects,
+  todayDate,
   loadError = null,
 }: SubjectsViewProps) {
   const router = useRouter();
@@ -296,7 +300,7 @@ export function SubjectsView({
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredSubjects.map((subject) => {
-            const countdown = getExamCountdownLabel(subject.exam_date);
+            const countdown = getExamCountdownLabel(subject.exam_date, todayDate);
             const progress =
               subject.totalTopics > 0
                 ? Math.round(

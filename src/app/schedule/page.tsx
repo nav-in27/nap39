@@ -27,21 +27,23 @@ async function ScheduleContent() {
   let sessions: StudySessionWithDetails[] = [];
   let loadError: string | null = null;
 
-  try {
-    const supabase = await createSupabaseServerClient();
-    const [loadedSubjects, loadedTopics, loadedSessions] = await Promise.all([
-      listSubjectsWithStats(supabase, auth.user.id),
-      listUserTopics(supabase, auth.user.id),
-      listUserStudySessions(supabase, auth.user.id),
-    ]);
-    subjects = loadedSubjects;
-    topics = loadedTopics;
-    sessions = loadedSessions;
-  } catch (error) {
-    loadError =
-      error instanceof Error
-        ? error.message
-        : "Failed to load schedule data.";
+  if (!auth.schemaMissing) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      const [loadedSubjects, loadedTopics, loadedSessions] = await Promise.all([
+        listSubjectsWithStats(supabase, auth.user.id),
+        listUserTopics(supabase, auth.user.id),
+        listUserStudySessions(supabase, auth.user.id),
+      ]);
+      subjects = loadedSubjects;
+      topics = loadedTopics;
+      sessions = loadedSessions;
+    } catch (error) {
+      loadError =
+        error instanceof Error
+          ? error.message
+          : "Failed to load schedule data.";
+    }
   }
 
   const todayDate = formatUtcDateIso(new Date());

@@ -3,16 +3,13 @@ import { redirect } from "next/navigation";
 import { RewardsView } from "@/components/rewards/rewards-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import {
+  buildUserAchievementStatuses,
   getUserProgressDashboardData,
   type ProgressDashboardPayload,
 } from "@/lib/db/gamification";
 import { getAuthenticatedProfile } from "@/lib/db/profile";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
-import {
-  ACHIEVEMENT_CATALOG,
-  computeLevelFromXp,
-  DAILY_GOAL_MINUTES,
-} from "@/lib/gamification";
+import { computeLevelFromXp, DAILY_GOAL_MINUTES } from "@/lib/gamification";
 import { formatUtcDateIso } from "@/lib/scheduler";
 
 async function RewardsContent() {
@@ -34,11 +31,7 @@ async function RewardsContent() {
     weeklyChart: [],
     subjectProgress: [],
     confidenceHeatmap: [],
-    achievements: ACHIEVEMENT_CATALOG.map((def) => ({
-      ...def,
-      unlocked: false,
-      unlockedAt: null,
-    })),
+    achievements: buildUserAchievementStatuses(),
     totals: {
       sessionsDone: 0,
       revisionsDone: 0,
@@ -47,18 +40,20 @@ async function RewardsContent() {
   };
   let loadError: string | null = null;
 
-  try {
-    const supabase = await createSupabaseServerClient();
-    progress = await getUserProgressDashboardData(
-      supabase,
-      auth.user.id,
-      todayDate
-    );
-  } catch (error) {
-    loadError =
-      error instanceof Error
-        ? error.message
-        : "Failed to load progress and achievements.";
+  if (!auth.schemaMissing) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      progress = await getUserProgressDashboardData(
+        supabase,
+        auth.user.id,
+        todayDate
+      );
+    } catch (error) {
+      loadError =
+        error instanceof Error
+          ? error.message
+          : "Failed to load progress and achievements.";
+    }
   }
 
   return <RewardsView progress={progress} loadError={loadError} />;

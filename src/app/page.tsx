@@ -34,22 +34,24 @@ async function DashboardContent() {
   let weakTopics: WeakTopicReport[] = [];
   let loadError: string | null = null;
 
-  try {
-    const supabase = await createSupabaseServerClient();
-    const [loadedSubjects, loadedTopics, revSummary, loadedWeak] =
-      await Promise.all([
-        listSubjectsWithStats(supabase, auth.user.id),
-        listUserTopics(supabase, auth.user.id),
-        listUserRevisionsWithContext(supabase, auth.user.id, todayDate),
-        listUserWeakTopics(supabase, auth.user.id),
-      ]);
-    subjects = loadedSubjects;
-    topics = loadedTopics;
-    dueRevisions = revSummary.dueRevisions;
-    weakTopics = loadedWeak;
-  } catch (error) {
-    loadError =
-      error instanceof Error ? error.message : "Failed to load study data.";
+  if (!auth.schemaMissing) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      const [loadedSubjects, loadedTopics, revSummary, loadedWeak] =
+        await Promise.all([
+          listSubjectsWithStats(supabase, auth.user.id),
+          listUserTopics(supabase, auth.user.id),
+          listUserRevisionsWithContext(supabase, auth.user.id, todayDate),
+          listUserWeakTopics(supabase, auth.user.id),
+        ]);
+      subjects = loadedSubjects;
+      topics = loadedTopics;
+      dueRevisions = revSummary.dueRevisions;
+      weakTopics = loadedWeak;
+    } catch (error) {
+      loadError =
+        error instanceof Error ? error.message : "Failed to load study data.";
+    }
   }
 
   return (

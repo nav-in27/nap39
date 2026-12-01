@@ -1,4 +1,5 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { connection } from "next/server";
 import { z } from "zod";
 import { isSupabaseConfigured } from "./env";
 import { createSupabaseServerClient } from "./supabase-server";
@@ -17,6 +18,35 @@ export type AuthenticatedProfile = {
   streak: number;
   lastActiveDate: string | null;
 };
+
+export class MissingDatabaseSchemaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MissingDatabaseSchemaError";
+  }
+}
+
+export function isMissingDatabaseSchemaError(error: unknown): boolean {
+  if (error instanceof MissingDatabaseSchemaError) {
+    return true;
+  }
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const record = error as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const message =
+    typeof record.message === "string" ? record.message.toLowerCase() : "";
+
+  return (
+    code === "PGRST205" ||
+    code === "PGRST204" ||
+    code === "42P01" ||
+    message.includes("schema cache") ||
+    message.includes("does not exist")
+  );
+}
 
 function deriveProfileName(user: User, preferredName?: string): string {
   if (preferredName && preferredName.trim().length > 0) {
@@ -52,6 +82,11 @@ export async function ensureUserProfile(
     .maybeSingle();
 
   if (selectError) {
+    if (isMissingDatabaseSchemaError(selectError)) {
+      throw new MissingDatabaseSchemaError(
+        `Supabase database tables are not initialized yet (${selectError.message}). Run the SQL migrations in supabase/migrations/.`
+      );
+    }
     throw new Error(`Failed to check profile: ${selectError.message}`);
   }
 
@@ -76,6 +111,11 @@ export async function ensureUserProfile(
     .single();
 
   if (upsertError || !inserted) {
+    if (isMissingDatabaseSchemaError(upsertError)) {
+      throw new MissingDatabaseSchemaError(
+        `Supabase database tables are not initialized yet (${upsertError?.message ?? "schema missing"}). Run the SQL migrations in supabase/migrations/.`
+      );
+    }
     throw new Error(
       `Failed to initialize profile: ${upsertError?.message ?? "Unknown error"}`
     );
@@ -85,12 +125,16 @@ export async function ensureUserProfile(
 }
 
 /**
- * Resolves the authenticated Supabase user and profile for Server Components and Route Handlers.
+ * Resolves the authenticated Supabase user and profile for Server Components.
+ * Awaits `connection()` first so Cache Components prerendering defers auth/time checks to request time.
  */
 export async function getAuthenticatedProfile(): Promise<{
   user: User;
   profile: AuthenticatedProfile;
+  schemaMissing: boolean;
 } | null> {
+  await connection();
+
   if (!isSupabaseConfigured()) {
     return null;
   }
@@ -105,17 +149,37 @@ export async function getAuthenticatedProfile(): Promise<{
     return null;
   }
 
-  const row = await ensureUserProfile(supabase, user);
+  try {
+    const row = await ensureUserProfile(supabase, user);
 
-  return {
-    user,
-    profile: {
-      id: row.id,
-      email: user.email ?? null,
-      name: row.name ?? deriveProfileName(user),
-      xp: row.xp,
-      streak: row.streak,
-      lastActiveDate: row.last_active_date,
-    },
-  };
+    return {
+      user,
+      schemaMissing: false,
+      profile: {
+        id: row.id,
+        email: user.email ?? null,
+        name: row.name ?? deriveProfileName(user),
+        xp: row.xp,
+        streak: row.streak,
+        lastActiveDate: row.last_active_date,
+      },
+    };
+  } catch (profileError) {
+    if (isMissingDatabaseSchemaError(profileError)) {
+      return {
+        user,
+        schemaMissing: true,
+        profile: {
+          id: user.id,
+          email: user.email ?? null,
+          name: deriveProfileName(user),
+          xp: 0,
+          streak: 0,
+          lastActiveDate: null,
+        },
+      };
+    }
+
+    throw profileError;
+  }
 }

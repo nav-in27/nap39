@@ -40,38 +40,40 @@ async function AnalyticsContent({ searchParams }: PageProps) {
   };
   let loadError: string | null = null;
 
-  try {
-    const supabase = await createSupabaseServerClient();
-    const [loadedSubjects, usageSummary] = await Promise.all([
-      listSubjectsWithStats(supabase, auth.user.id),
-      getUserLlmUsageSummary(supabase, auth.user.id),
-    ]);
-    subjects = loadedSubjects;
-    llmUsage = usageSummary;
+  if (!auth.schemaMissing) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      const [loadedSubjects, usageSummary] = await Promise.all([
+        listSubjectsWithStats(supabase, auth.user.id),
+        getUserLlmUsageSummary(supabase, auth.user.id),
+      ]);
+      subjects = loadedSubjects;
+      llmUsage = usageSummary;
 
-    const parsedRequested = requestedSubjectId
-      ? uuidParamSchema.safeParse(requestedSubjectId)
-      : null;
+      const parsedRequested = requestedSubjectId
+        ? uuidParamSchema.safeParse(requestedSubjectId)
+        : null;
 
-    const targetSubjectId =
-      parsedRequested?.success &&
-      subjects.some((s) => s.id === parsedRequested.data)
-        ? parsedRequested.data
-        : subjects[0]?.id ?? null;
+      const targetSubjectId =
+        parsedRequested?.success &&
+        subjects.some((s) => s.id === parsedRequested.data)
+          ? parsedRequested.data
+          : subjects[0]?.id ?? null;
 
-    if (targetSubjectId) {
-      initialAnalysis = await getSubjectPyqAnalysis(
-        supabase,
-        auth.user.id,
-        targetSubjectId,
-        0.5
-      );
+      if (targetSubjectId) {
+        initialAnalysis = await getSubjectPyqAnalysis(
+          supabase,
+          auth.user.id,
+          targetSubjectId,
+          0.5
+        );
+      }
+    } catch (error) {
+      loadError =
+        error instanceof Error
+          ? error.message
+          : "Failed to load PYQ analytics.";
     }
-  } catch (error) {
-    loadError =
-      error instanceof Error
-        ? error.message
-        : "Failed to load PYQ analytics.";
   }
 
   return (

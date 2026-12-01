@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isSupabaseConfigured } from "@/lib/db/env";
-import { ensureUserProfile } from "@/lib/db/profile";
+import {
+  ensureUserProfile,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 
 function sanitizeNextPath(rawNext: string | null): string {
@@ -36,12 +39,14 @@ export async function GET(request: NextRequest) {
   try {
     await ensureUserProfile(supabase, data.user);
   } catch (profileError) {
-    const message = encodeURIComponent(
-      profileError instanceof Error
-        ? profileError.message
-        : "Failed to initialize user profile."
-    );
-    return NextResponse.redirect(`${origin}/login?error=${message}`);
+    if (!isMissingDatabaseSchemaError(profileError)) {
+      const message = encodeURIComponent(
+        profileError instanceof Error
+          ? profileError.message
+          : "Failed to initialize user profile."
+      );
+      return NextResponse.redirect(`${origin}/login?error=${message}`);
+    }
   }
 
   return NextResponse.redirect(`${origin}${nextPath}`);
