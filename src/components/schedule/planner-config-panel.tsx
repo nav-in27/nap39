@@ -212,8 +212,12 @@ export function PlannerConfigPanel({
                 Deterministic Study Scheduler &amp; Full-Day Constraints
               </h2>
               <StatusBadge
-                label={`${topicCount} Topics Ready`}
-                tone="sage"
+                label={
+                  topicCount === 0
+                    ? "0 Topics Saved"
+                    : `${topicCount} Topics Ready`
+                }
+                tone={topicCount === 0 ? "amber" : "sage"}
               />
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -224,7 +228,7 @@ export function PlannerConfigPanel({
           <Button
             type="button"
             size="sm"
-            disabled={isGenerating || topicCount === 0}
+            disabled={isGenerating}
             onClick={onGenerate}
             className="shrink-0 rounded-xl bg-primary text-primary-foreground"
           >

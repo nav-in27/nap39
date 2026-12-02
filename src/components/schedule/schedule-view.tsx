@@ -199,6 +199,7 @@ export function ScheduleView({
     Map<string, StudyPhase>
   >(() => new Map());
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [shareLoading, setShareLoading] = useState(false);
@@ -249,14 +250,20 @@ export function ScheduleView({
 
   async function handleGenerateSchedule() {
     if (topics.length === 0) {
+      const msg =
+        subjects.length > 0
+          ? `Your subject (${subjects[0].name}) has 0 saved topics yet. Upload & confirm a syllabus or add topics directly before generating a schedule.`
+          : "No subjects or topics saved yet. Create a subject and add topics (or upload a syllabus) first.";
+      setScheduleNotice(msg);
       showToast({
         variant: "error",
-        title: "No topics to schedule",
-        description: "Add a subject & topics or upload a syllabus first.",
+        title: "No saved topics to schedule",
+        description: msg,
       });
       return;
     }
 
+    setScheduleNotice(null);
     setIsGenerating(true);
     setBannerDismissed(false);
 
@@ -303,13 +310,24 @@ export function ScheduleView({
       setHorizonStart(todayDate);
       setSelectedDate(newDetailed[0]?.planned_date ?? todayDate);
 
+      if (newDetailed.length === 0) {
+        const warningText =
+          payload.topicPlan.warnings.join(" ") ||
+          "0 sessions could be scheduled under your current exam dates and daily hours.";
+        setScheduleNotice(warningText);
+      }
+
       showToast({
-        variant: "success",
-        title: "Study schedule generated & saved",
+        variant: newDetailed.length > 0 ? "success" : "info",
+        title:
+          newDetailed.length > 0
+            ? "Study schedule generated & saved"
+            : "0 study blocks scheduled",
         description:
           newDetailed.length > 0
             ? `${newDetailed.length} study blocks scheduled across your active horizon.`
-            : "0 blocks scheduled under current constraints.",
+            : payload.topicPlan.warnings[0] ??
+              "Check exam dates, topic statuses, or daily study hours.",
       });
 
       router.refresh();
@@ -717,7 +735,7 @@ export function ScheduleView({
             <Button
               type="button"
               size="sm"
-              disabled={isGenerating || topics.length === 0}
+              disabled={isGenerating}
               onClick={handleGenerateSchedule}
               className="rounded-xl bg-primary text-primary-foreground"
             >
@@ -826,6 +844,60 @@ export function ScheduleView({
                 Unable to load saved schedule data
               </p>
               <p className="mt-0.5 text-muted-foreground">{loadError}</p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Actionable Missing Topics / Zero-Session Guidance Above Configurator */}
+      {(topics.length === 0 || scheduleNotice) && (
+        <Card className="rounded-2xl border border-amber-700/30 bg-tone-amber/65 py-4 ring-0">
+          <CardContent className="flex flex-col gap-3 px-5 text-xs text-tone-amber-foreground sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="space-y-1">
+                <p className="font-bold">
+                  {topics.length === 0
+                    ? subjects.length > 0
+                      ? `${subjects[0].name} has 0 saved topics yet`
+                      : "Add a subject & topics to generate a schedule"
+                    : "Schedule check"}
+                </p>
+                <p className="leading-relaxed opacity-90">
+                  {scheduleNotice ??
+                    (subjects.length > 0
+                      ? `The scheduler builds daily blocks from saved topics. If you uploaded a syllabus on Upload & Extraction, make sure you clicked "Confirm & Save Topics", or add topics directly to ${subjects[0].name}.`
+                      : "Create a subject with an exam date and add topics (or upload & save a syllabus PDF/DOCX) before generating your study timetable.")}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                render={<Link href="/upload" />}
+                size="sm"
+                className="rounded-xl bg-primary text-xs text-primary-foreground"
+              >
+                <Upload className="size-3.5" />
+                Upload &amp; Save Syllabus
+              </Button>
+              <Button
+                render={
+                  <Link
+                    href={
+                      subjects.length > 0
+                        ? `/subjects/${subjects[0].id}`
+                        : "/subjects"
+                    }
+                  />
+                }
+                variant="outline"
+                size="sm"
+                className="rounded-xl bg-card text-xs text-foreground"
+              >
+                {subjects.length > 0
+                  ? `Add Topics to ${subjects[0].name}`
+                  : "Create Subject"}
+              </Button>
             </div>
           </CardContent>
         </Card>

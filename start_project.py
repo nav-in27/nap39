@@ -108,10 +108,13 @@ def ensure_dependencies(root: Path, npm_exe: str, force_install: bool) -> None:
     subprocess.run([npm_exe, "install"], cwd=root, check=True)
 
 
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def fetch_json(url: str, timeout: float = 2.0) -> tuple[int, dict[str, Any] | None]:
-    """Perform a lightweight GET request and parse JSON safely."""
+    """Perform a lightweight local GET request (bypassing OS HTTP proxies) and parse JSON."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with _LOCAL_OPENER.open(url, timeout=timeout) as response:
             status = getattr(response, "status", 200)
             body = response.read().decode("utf-8", errors="ignore")
             return status, json.loads(body) if body else None
@@ -135,8 +138,14 @@ def is_port_in_use(host: str, port: int) -> bool:
 
 def check_existing_mot_server(host: str, port: int) -> bool:
     """Return True if an active MOT server already responds cleanly on this port."""
-    status, payload = fetch_json(f"http://{host}:{port}/api/health", timeout=5.0)
-    return status == 200 and isinstance(payload, dict) and payload.get("ok") is True
+    hosts_to_check = list(dict.fromkeys([host, "localhost", "127.0.0.1"]))
+    for candidate_host in hosts_to_check:
+        status, payload = fetch_json(
+            f"http://{candidate_host}:{port}/api/health", timeout=5.0
+        )
+        if status == 200 and isinstance(payload, dict) and payload.get("ok") is True:
+            return True
+    return False
 
 
 def report_keepalive_status(host: str, port: int) -> None:
@@ -270,14 +279,14 @@ def main() -> int:
         return run_preflight_checks(PROJECT_ROOT, npm_exe, npx_exe)
 
     browser_url = f"http://localhost:{args.port}"
-    if is_port_in_use(args.host, args.port):
-        if check_existing_mot_server(args.host, args.port):
-            print(f"[info] MOT is already running at {browser_url}.")
-            report_keepalive_status(args.host, args.port)
-            if not args.no_browser:
-                webbrowser.open(browser_url)
-            return 0
+    if check_existing_mot_server(args.host, args.port):
+        print(f"[info] MOT is already running at {browser_url}.")
+        report_keepalive_status("localhost", args.port)
+        if not args.no_browser:
+            webbrowser.open(browser_url)
+        return 0
 
+    if is_port_in_use(args.host, args.port) or is_port_in_use("localhost", args.port):
         print(
             f"[error] Port {args.port} is already occupied by another process. Run with `--port 3001`."
         )

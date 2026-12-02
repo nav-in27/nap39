@@ -28,6 +28,7 @@ interface SyllabusReviewProps {
   syllabusHash: string;
   reused: boolean;
   initialUnits: ExtractedUnit[];
+  onSaved?: () => void;
   onDiscard: () => void;
 }
 
@@ -37,6 +38,7 @@ export function SyllabusReview({
   syllabusHash,
   reused,
   initialUnits,
+  onSaved,
   onDiscard,
 }: SyllabusReviewProps) {
   const router = useRouter();
@@ -263,6 +265,7 @@ export function SyllabusReview({
         throw new Error(payload?.error ?? "Failed to save syllabus topics.");
       }
 
+      onSaved?.();
       showToast({
         variant: "success",
         title: "Syllabus saved",
@@ -561,6 +564,29 @@ export function SyllabusReview({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {units.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <p className="text-xs text-muted-foreground">
+              Ready to save {units.length} unit{units.length === 1 ? "" : "s"} and{" "}
+              {totalTopics} topic{totalTopics === 1 ? "" : "s"} into {subjectName}.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving || totalTopics === 0}
+              onClick={() => void handleConfirmAndSave()}
+              className="rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"
+            >
+              {saving ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Check className="size-3.5" />
+              )}
+              Confirm &amp; Save ({totalTopics} Topics)
+            </Button>
           </div>
         )}
       </CardContent>

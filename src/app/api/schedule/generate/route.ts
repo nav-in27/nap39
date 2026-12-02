@@ -53,7 +53,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "No topics found to schedule. Add a subject and topics (or upload a syllabus) first.",
+            "No saved topics found under your subjects yet. Add topics to a subject or confirm an extracted syllabus on Upload first.",
         },
         { status: 400 }
       );
@@ -87,10 +87,16 @@ export async function POST(request: Request) {
       maxSessionMinutes: maxSessionMinutes ?? 90,
     };
 
-    const fullDayPlan: FullDayPlanResult = generateFullDayPlan(
-      topicPlan.sessions,
-      fullDayConfig
-    );
+    let fullDayPlan: FullDayPlanResult;
+    try {
+      fullDayPlan = generateFullDayPlan(topicPlan.sessions, fullDayConfig);
+    } catch (configError) {
+      const msg =
+        configError instanceof Error
+          ? configError.message
+          : "Invalid full-day time window configuration.";
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
 
     let savedSessions: StudySessionRow[] = [];
 

@@ -1,6 +1,12 @@
 "use client";
 
-import { useRef, useState, type DragEvent, type FormEvent } from "react";
+import {
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -34,6 +40,43 @@ import type { UploadData } from "@/lib/mock";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"];
+const PENDING_REVIEW_STORAGE_KEY = "mot_pending_syllabus_review_v1";
+
+type PreparedReview = {
+  subjectId: string;
+  subjectName: string;
+  syllabusHash: string;
+  reused: boolean;
+  units: ExtractedUnit[];
+};
+
+let cachedRawDraft: string | null = null;
+let cachedParsedDraft: PreparedReview | null = null;
+
+function subscribePendingReview(callback: () => void) {
+  window.addEventListener("mot-pending-review", callback);
+  return () => window.removeEventListener("mot-pending-review", callback);
+}
+
+function getPendingReviewSnapshot(): PreparedReview | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_REVIEW_STORAGE_KEY);
+    if (raw === cachedRawDraft) {
+      return cachedParsedDraft;
+    }
+    cachedRawDraft = raw;
+    if (!raw) {
+      cachedParsedDraft = null;
+      return null;
+    }
+    const parsed = JSON.parse(raw) as PreparedReview;
+    cachedParsedDraft =
+      parsed?.subjectId && Array.isArray(parsed.units) ? parsed : null;
+    return cachedParsedDraft;
+  } catch {
+    return null;
+  }
+}
 
 interface UploadViewProps {
   userId: string;
@@ -46,14 +89,6 @@ type ExtractionProgress = {
   stage: "uploading" | "preparing" | "extracting" | "merging";
   label: string;
   percent: number;
-};
-
-type PreparedReview = {
-  subjectId: string;
-  subjectName: string;
-  syllabusHash: string;
-  reused: boolean;
-  units: ExtractedUnit[];
 };
 
 export function UploadView({
@@ -90,6 +125,40 @@ export function UploadView({
   } | null>(null);
 
   const [reviewData, setReviewData] = useState<PreparedReview | null>(null);
+  const reviewRef = useRef<HTMLDivElement | null>(null);
+  const storedReview = useSyncExternalStore(
+    subscribePendingReview,
+    getPendingReviewSnapshot,
+    () => null
+  );
+  const activeReview =
+    reviewData ??
+    (storedReview && initialSubjects.some((s) => s.id === storedReview.subjectId)
+      ? storedReview
+      : null);
+
+  function updatePendingReview(next: PreparedReview | null) {
+    setReviewData(next);
+    try {
+      if (next) {
+        window.sessionStorage.setItem(
+          PENDING_REVIEW_STORAGE_KEY,
+          JSON.stringify(next)
+        );
+        requestAnimationFrame(() => {
+          reviewRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        });
+      } else {
+        window.sessionStorage.removeItem(PENDING_REVIEW_STORAGE_KEY);
+      }
+      window.dispatchEvent(new Event("mot-pending-review"));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
 
   async function handleCreateSubject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -210,7 +279,7 @@ export function UploadView({
     const merged = mergeSyllabusChunks(collected);
     setPendingChunks(null);
     setProgress(null);
-    setReviewData({
+    updatePendingReview({
       subjectId: state.subjectId,
       subjectName: state.subjectName,
       syllabusHash: state.hash,
@@ -316,7 +385,7 @@ export function UploadView({
 
       if (prepPayload.reused && prepPayload.units) {
         setProgress(null);
-        setReviewData({
+        updatePendingReview({
           subjectId: selectedSubjectId,
           subjectName,
           syllabusHash: prepPayload.hash,
@@ -437,15 +506,18 @@ export function UploadView({
       )}
 
       {/* Editable Review Screen (shown once extraction finishes) */}
-      {reviewData && (
-        <SyllabusReview
-          subjectId={reviewData.subjectId}
-          subjectName={reviewData.subjectName}
-          syllabusHash={reviewData.syllabusHash}
-          reused={reviewData.reused}
-          initialUnits={reviewData.units}
-          onDiscard={() => setReviewData(null)}
-        />
+      {activeReview && (
+        <div ref={reviewRef} id="syllabus-review-panel">
+          <SyllabusReview
+            subjectId={activeReview.subjectId}
+            subjectName={activeReview.subjectName}
+            syllabusHash={activeReview.syllabusHash}
+            reused={activeReview.reused}
+            initialUnits={activeReview.units}
+            onSaved={() => updatePendingReview(null)}
+            onDiscard={() => updatePendingReview(null)}
+          />
+        </div>
       )}
 
       {/* Category 01 (Real Syllabus Upload) & Category 02 (PYQs - upcoming) */}
