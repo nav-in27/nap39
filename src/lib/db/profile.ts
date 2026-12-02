@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { connection } from "next/server";
 import { z } from "zod";
@@ -124,9 +125,66 @@ export async function ensureUserProfile(
   return inserted;
 }
 
+const resolveRequestProfile = cache(
+  async (): Promise<{
+    user: User;
+    profile: AuthenticatedProfile;
+    schemaMissing: boolean;
+  } | null> => {
+    if (!isSupabaseConfigured()) {
+      return null;
+    }
+
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+
+    if (error || !user) {
+      return null;
+    }
+
+    try {
+      const row = await ensureUserProfile(supabase, user);
+
+      return {
+        user,
+        schemaMissing: false,
+        profile: {
+          id: row.id,
+          email: user.email ?? null,
+          name: row.name ?? deriveProfileName(user),
+          xp: row.xp,
+          streak: row.streak,
+          lastActiveDate: row.last_active_date,
+        },
+      };
+    } catch (profileError) {
+      if (isMissingDatabaseSchemaError(profileError)) {
+        return {
+          user,
+          schemaMissing: true,
+          profile: {
+            id: user.id,
+            email: user.email ?? null,
+            name: deriveProfileName(user),
+            xp: 0,
+            streak: 0,
+            lastActiveDate: null,
+          },
+        };
+      }
+
+      throw profileError;
+    }
+  }
+);
+
 /**
  * Resolves the authenticated Supabase user and profile for Server Components.
- * Awaits `connection()` first so Cache Components prerendering defers auth/time checks to request time.
+ * Awaits `connection()` first so Cache Components prerendering defers auth/time checks to request time,
+ * then shares a single per-request resolution via React `cache()`.
  */
 export async function getAuthenticatedProfile(): Promise<{
   user: User;
@@ -134,52 +192,5 @@ export async function getAuthenticatedProfile(): Promise<{
   schemaMissing: boolean;
 } | null> {
   await connection();
-
-  if (!isSupabaseConfigured()) {
-    return null;
-  }
-
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
-
-  if (error || !user) {
-    return null;
-  }
-
-  try {
-    const row = await ensureUserProfile(supabase, user);
-
-    return {
-      user,
-      schemaMissing: false,
-      profile: {
-        id: row.id,
-        email: user.email ?? null,
-        name: row.name ?? deriveProfileName(user),
-        xp: row.xp,
-        streak: row.streak,
-        lastActiveDate: row.last_active_date,
-      },
-    };
-  } catch (profileError) {
-    if (isMissingDatabaseSchemaError(profileError)) {
-      return {
-        user,
-        schemaMissing: true,
-        profile: {
-          id: user.id,
-          email: user.email ?? null,
-          name: deriveProfileName(user),
-          xp: 0,
-          streak: 0,
-          lastActiveDate: null,
-        },
-      };
-    }
-
-    throw profileError;
-  }
+  return resolveRequestProfile();
 }

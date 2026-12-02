@@ -14,7 +14,11 @@ type PageProps = {
   params: Promise<{ id: string }>;
 };
 
-async function SubjectDetailContent({ id }: { id: string }) {
+async function SubjectDetailContent({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const auth = await getAuthenticatedProfile();
   if (!auth) {
     redirect("/login");
@@ -28,6 +32,7 @@ async function SubjectDetailContent({ id }: { id: string }) {
     );
   }
 
+  const { id } = await params;
   const parsedId = uuidParamSchema.safeParse(id);
   if (!parsedId.success) {
     return (
@@ -69,12 +74,10 @@ async function SubjectDetailContent({ id }: { id: string }) {
   );
 }
 
-export default async function SubjectDetailPage({ params }: PageProps) {
-  const { id } = await params;
-
+export default function SubjectDetailPage({ params }: PageProps) {
   return (
     <Suspense fallback={<PageSkeleton />}>
-      <SubjectDetailContent id={id} />
+      <SubjectDetailContent params={params} />
     </Suspense>
   );
 }

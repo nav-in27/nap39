@@ -1,12 +1,11 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
-import "./globals.css";
-import { ShellLoader } from "@/components/layout/shell-loader";
 import { ToastProvider } from "@/components/shared/toast-provider";
+import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MOT — AI Personal Study Companion",
-  description: "Exam preparation workspace for college students.",
+  title: "MOT — Study Companion & Adaptive Planner",
+  description:
+    "AI-assisted personal study manager: parse syllabi, analyze PYQ trends, schedule adaptive study plans, and review with active recall.",
 };
 
 export default function RootLayout({
@@ -17,13 +16,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full font-sans">
-        <ToastProvider>
-          <Suspense
-            fallback={<div className="min-h-screen bg-background" />}
-          >
-            <ShellLoader>{children}</ShellLoader>
-          </Suspense>
-        </ToastProvider>
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

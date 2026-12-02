@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   BarChart3,
   Bell,
   BookOpen,
@@ -12,7 +11,6 @@ import {
   Calendar,
   CheckSquare,
   CloudUpload,
-  Database,
   GraduationCap,
   History,
   LayoutGrid,
@@ -21,7 +19,6 @@ import {
   Menu,
   Moon,
   Plus,
-  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -31,11 +28,9 @@ import {
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SidebarProfileCard } from "@/components/layout/sidebar-profile-card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
-import type { AuthenticatedProfile } from "@/lib/db/profile";
-import type { AppShellData, NavIconKey } from "@/lib/mock";
+import type { AppShellData, NavIconKey, NavItem } from "@/lib/mock";
 
 const navIcons: Record<NavIconKey, typeof LayoutGrid> = {
   dashboard: LayoutGrid,
@@ -48,20 +43,129 @@ const navIcons: Record<NavIconKey, typeof LayoutGrid> = {
   history: History,
 };
 
+function isNavPathActive(pathname: string | null, href: string): boolean {
+  if (!pathname) return false;
+  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+}
+
+function SidebarNavItems({
+  items,
+  activePathname,
+  onNavigate,
+}: {
+  items: NavItem[];
+  activePathname: string | null;
+  onNavigate: () => void;
+}) {
+  return (
+    <nav aria-label="Primary navigation" className="space-y-1">
+      {items.map((item) => {
+        const Icon = navIcons[item.icon];
+        const isActive = isNavPathActive(activePathname, item.href);
+
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            className={cn(
+              "flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors",
+              isActive
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-foreground/75 hover:bg-muted hover:text-foreground"
+            )}
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <Icon className="size-4 shrink-0" />
+              <span className="truncate">{item.label}</span>
+            </span>
+            {item.badge && (
+              <StatusBadge
+                label={item.badge}
+                tone={isActive ? "outline" : (item.badgeTone ?? "neutral")}
+                className={cn(
+                  "h-4.5 px-2 text-[10px]",
+                  isActive &&
+                    "border-primary-foreground/20 bg-primary-foreground/15 text-primary-foreground"
+                )}
+              />
+            )}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Isolates `usePathname()` inside a narrow `<Suspense>` leaf so dynamic segments do not suspend the layout shell. */
+function ActiveSidebarNav({
+  items,
+  onNavigate,
+}: {
+  items: NavItem[];
+  onNavigate: () => void;
+}) {
+  const pathname = usePathname();
+  return (
+    <SidebarNavItems
+      items={items}
+      activePathname={pathname}
+      onNavigate={onNavigate}
+    />
+  );
+}
+
+function MobileBottomNavItems({
+  items,
+  activePathname,
+}: {
+  items: NavItem[];
+  activePathname: string | null;
+}) {
+  return (
+    <>
+      {items.map((item) => {
+        const Icon = navIcons[item.icon];
+        const isActive = isNavPathActive(activePathname, item.href);
+
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={cn(
+              "flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition-colors",
+              isActive
+                ? "bg-primary/10 font-semibold text-foreground"
+                : "text-muted-foreground"
+            )}
+          >
+            <Icon className="size-4" />
+            <span>{item.shortLabel}</span>
+          </Link>
+        );
+      })}
+    </>
+  );
+}
+
+function ActiveMobileBottomNav({ items }: { items: NavItem[] }) {
+  const pathname = usePathname();
+  return <MobileBottomNavItems items={items} activePathname={pathname} />;
+}
+
 interface AppShellProps {
   data: AppShellData;
-  profile: AuthenticatedProfile | null;
-  schemaMissing?: boolean;
+  profileSlot: ReactNode;
+  bannerSlot?: ReactNode;
   children: ReactNode;
 }
 
 export function AppShell({
   data,
-  profile,
-  schemaMissing = false,
+  profileSlot,
+  bannerSlot,
   children,
 }: AppShellProps) {
-  const pathname = usePathname();
   const router = useRouter();
   const { showToast } = useToast();
 
@@ -71,16 +175,6 @@ export function AppShell({
   const [loggingOut, setLoggingOut] = useState(false);
   const [isDark, setIsDark] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-
-  const isAuthPage =
-    pathname === "/login" ||
-    pathname === "/signup" ||
-    pathname.startsWith("/auth/") ||
-    pathname.startsWith("/share/");
-
-  if (isAuthPage) {
-    return <>{children}</>;
-  }
 
   function toggleTheme() {
     const next = !isDark;
@@ -153,45 +247,20 @@ export function AppShell({
           <p className="px-2.5 text-[10px] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
             {data.academicSectionLabel}
           </p>
-          <nav aria-label="Primary navigation" className="space-y-1">
-            {data.navItems.map((item) => {
-              const Icon = navIcons[item.icon];
-              const isActive =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname.startsWith(item.href);
-
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={cn(
-                    "flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors",
-                    isActive
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-foreground/75 hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <Icon className="size-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.badge && (
-                    <StatusBadge
-                      label={item.badge}
-                      tone={isActive ? "outline" : item.badgeTone ?? "neutral"}
-                      className={cn(
-                        "h-4.5 px-2 text-[10px]",
-                        isActive &&
-                          "border-primary-foreground/20 bg-primary-foreground/15 text-primary-foreground"
-                      )}
-                    />
-                  )}
-                </Link>
-              );
-            })}
-          </nav>
+          <Suspense
+            fallback={
+              <SidebarNavItems
+                items={data.navItems}
+                activePathname={null}
+                onNavigate={() => setMobileMenuOpen(false)}
+              />
+            }
+          >
+            <ActiveSidebarNav
+              items={data.navItems}
+              onNavigate={() => setMobileMenuOpen(false)}
+            />
+          </Suspense>
         </div>
       </div>
 
@@ -218,12 +287,7 @@ export function AppShell({
           </button>
         </div>
 
-        <SidebarProfileCard
-          profile={profile}
-          fallbackName={data.user.name}
-          fallbackSubtitle={data.user.subtitle}
-          fallbackStreak={data.user.streakDays}
-        />
+        {profileSlot}
       </div>
     </div>
   );
@@ -357,58 +421,7 @@ export function AppShell({
         </header>
 
         <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:pb-10">
-          {schemaMissing && (
-            <div
-              role="alert"
-              className="mb-6 rounded-2xl border border-amber-700/30 bg-tone-amber/75 p-4 text-xs text-tone-amber-foreground shadow-xs"
-            >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-amber-950/10">
-                    <Database className="size-4" />
-                  </span>
-                  <div className="space-y-1.5">
-                    <p className="flex items-center gap-1.5 text-sm font-semibold">
-                      <AlertTriangle className="size-3.5 shrink-0" />
-                      Supabase database migrations required
-                    </p>
-                    <p className="leading-relaxed opacity-90">
-                      Connected to Supabase Auth, but core tables (such as{" "}
-                      <code className="font-mono font-semibold">
-                        public.profiles
-                      </code>{" "}
-                      and{" "}
-                      <code className="font-mono font-semibold">
-                        public.subjects
-                      </code>
-                      ) do not exist yet. Paste{" "}
-                      <code className="font-mono font-semibold">
-                        supabase/setup_all_tables.sql
-                      </code>{" "}
-                      (or run these 4 migrations in order) in Supabase Dashboard
-                      &rarr; <strong>SQL Editor</strong>:
-                    </p>
-                    <ol className="list-inside list-decimal space-y-0.5 font-mono text-[11px] opacity-95">
-                      <li>supabase/migrations/001_init.sql</li>
-                      <li>supabase/migrations/002_pyq_trgm.sql</li>
-                      <li>supabase/migrations/003_share_links.sql</li>
-                      <li>supabase/migrations/004_llm_rate_limit_and_usage.sql</li>
-                    </ol>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => router.refresh()}
-                  className="shrink-0 rounded-xl border-amber-900/20 bg-background/85 text-xs font-semibold hover:bg-background"
-                >
-                  <RefreshCw className="size-3.5" />
-                  Recheck Connection
-                </Button>
-              </div>
-            </div>
-          )}
+          {bannerSlot}
           {children}
         </main>
       </div>
@@ -418,29 +431,16 @@ export function AppShell({
         aria-label="Mobile bottom navigation"
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 px-1 py-1.5 backdrop-blur lg:hidden"
       >
-        {mobileBottomItems.map((item) => {
-          const Icon = navIcons[item.icon];
-          const isActive =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname.startsWith(item.href);
-
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition-colors",
-                isActive
-                  ? "bg-primary/10 font-semibold text-foreground"
-                  : "text-muted-foreground"
-              )}
-            >
-              <Icon className="size-4" />
-              <span>{item.shortLabel}</span>
-            </Link>
-          );
-        })}
+        <Suspense
+          fallback={
+            <MobileBottomNavItems
+              items={mobileBottomItems}
+              activePathname={null}
+            />
+          }
+        >
+          <ActiveMobileBottomNav items={mobileBottomItems} />
+        </Suspense>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
