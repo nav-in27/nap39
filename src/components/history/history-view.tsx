@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { KpiCard } from "@/components/shared/kpi-card";
+import { StaggerGrid, StaggerItem } from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import type { HistoryData, HistoryRecord } from "@/lib/mock";
@@ -154,11 +155,13 @@ export function HistoryView({ data, loadError = null }: HistoryViewProps) {
       )}
 
       {/* 4 KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <StaggerGrid className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {data.kpis.map((metric) => (
-          <KpiCard key={metric.id} metric={metric} />
+          <StaggerItem key={metric.id} className="h-full">
+            <KpiCard metric={metric} />
+          </StaggerItem>
         ))}
-      </div>
+      </StaggerGrid>
 
       {/* Search & Filter Card */}
       <Card className="rounded-2xl border border-border bg-card py-4 ring-0">

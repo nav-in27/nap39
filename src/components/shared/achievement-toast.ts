@@ -5,6 +5,7 @@ type ShowToastFn = (toast: {
   variant: ToastVariant;
   title: string;
   description?: string;
+  achievement?: boolean;
 }) => void;
 
 export function notifyUnlockedAchievements(
@@ -16,6 +17,7 @@ export function notifyUnlockedAchievements(
   for (const ach of unlocked) {
     showToast({
       variant: "success",
+      achievement: true,
       title: `Achievement Unlocked: ${ach.title}`,
       description: `${ach.description} (+${ach.xpReward} XP)`,
     });

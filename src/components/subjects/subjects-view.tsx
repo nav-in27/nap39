@@ -19,6 +19,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import {
+  AnimatedProgressBar,
+  StaggerGrid,
+  StaggerItem,
+} from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
 import { createSubjectSchema } from "@/lib/db/schemas";
 import type { SubjectWithStats } from "@/lib/db/subjects";
@@ -298,7 +303,7 @@ export function SubjectsView({
           onAction={subjects.length > 0 ? () => setSearch("") : undefined}
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <StaggerGrid className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredSubjects.map((subject) => {
             const countdown = getExamCountdownLabel(subject.exam_date, todayDate);
             const progress =
@@ -309,10 +314,8 @@ export function SubjectsView({
                 : 0;
 
             return (
-              <Card
-                key={subject.id}
-                className="flex flex-col justify-between rounded-2xl border border-border bg-card py-5 ring-0 transition-colors hover:border-ring/60"
-              >
+              <StaggerItem key={subject.id} className="h-full">
+                <Card className="flex h-full flex-col justify-between rounded-2xl border border-border bg-card py-5 ring-0 hover:border-ring/60">
                 <CardContent className="flex h-full flex-col justify-between gap-4 px-5">
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -371,12 +374,10 @@ export function SubjectsView({
                           {progress}%
                         </span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary transition-all"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
+                      <AnimatedProgressBar
+                        percent={progress}
+                        trackClassName="h-1.5"
+                      />
                     </div>
 
                     <Button
@@ -391,9 +392,10 @@ export function SubjectsView({
                   </div>
                 </CardContent>
               </Card>
+              </StaggerItem>
             );
           })}
-        </div>
+        </StaggerGrid>
       )}
     </div>
   );

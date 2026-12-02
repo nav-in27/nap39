@@ -28,6 +28,7 @@ import {
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PageTransition } from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
 import type { AppShellData, NavIconKey, NavItem } from "@/lib/mock";
@@ -422,7 +423,9 @@ export function AppShell({
 
         <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:pb-10">
           {bannerSlot}
-          {children}
+          <Suspense fallback={children}>
+            <PageTransition>{children}</PageTransition>
+          </Suspense>
         </main>
       </div>
 

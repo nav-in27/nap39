@@ -16,6 +16,7 @@ import {
 } from "recharts";
 import { cn } from "cn";
 import { Card, CardContent } from "@/components/ui/card";
+import { AnimatedProgressBar } from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import type {
   ConfidenceHeatmapGroup,
@@ -237,12 +238,7 @@ export function ProgressCharts({
                       tone={sub.completionPercent === 100 ? "sage" : "dark"}
                     />
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-primary transition-all"
-                      style={{ width: `${sub.completionPercent}%` }}
-                    />
-                  </div>
+                  <AnimatedProgressBar percent={sub.completionPercent} />
                   <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
                     <span>
                       {sub.completedTopics} / {sub.totalTopics} topics completed

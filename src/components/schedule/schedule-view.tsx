@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { m, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
   Calendar,
@@ -33,8 +34,17 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { notifyUnlockedAchievements } from "@/components/shared/achievement-toast";
 import { KpiCard } from "@/components/shared/kpi-card";
+import {
+  AnimatedNumber,
+  StaggerGrid,
+  StaggerItem,
+} from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
+import {
+  fireDayCompleteCelebration,
+  fireDoneButtonConfetti,
+} from "@/lib/animations/confetti";
 import type { StudySessionWithDetails } from "@/lib/db/schedule";
 import type { SubjectWithStats, TopicWithSubject } from "@/lib/db/subjects";
 import type {
@@ -169,6 +179,7 @@ export function ScheduleView({
 }: ScheduleViewProps) {
   const router = useRouter();
   const { showToast } = useToast();
+  const reducedMotion = useReducedMotion();
 
   const [activeTab, setActiveTab] = useState<ScheduleTab>("weekly");
   const [showConfigurator, setShowConfigurator] = useState(
@@ -366,7 +377,8 @@ export function ScheduleView({
 
   async function handleSessionAction(
     session: StudySessionWithDetails,
-    action: SessionActionKind
+    action: SessionActionKind,
+    triggerElement?: HTMLElement | null
   ) {
     setTogglingSessionId(session.id);
 
@@ -403,6 +415,19 @@ export function ScheduleView({
       const updatedStatus: StudySessionStatus = payload.session.status;
 
       if (action === "done") {
+        void fireDoneButtonConfetti(triggerElement);
+        const daySessionsAfter = sessions
+          .filter((item) => item.planned_date === session.planned_date)
+          .map((item) =>
+            item.id === session.id ? { ...item, status: updatedStatus } : item
+          );
+        if (
+          daySessionsAfter.length > 0 &&
+          daySessionsAfter.every((item) => item.status === "done")
+        ) {
+          void fireDayCompleteCelebration();
+        }
+
         const nextStatusMap = new Map(topicStatusOverrides);
         if (payload.rewards) {
           setXp(payload.rewards.nextXp);
@@ -667,11 +692,11 @@ export function ScheduleView({
             </p>
             <span className="inline-flex items-center gap-1 rounded-full bg-tone-sage px-2 py-0.5 text-[10px] font-semibold text-tone-sage-foreground tabular-nums">
               <Zap className="size-3" />
-              {xp} XP
+              <AnimatedNumber value={xp} /> XP
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-tone-amber px-2 py-0.5 text-[10px] font-semibold text-tone-amber-foreground tabular-nums">
               <Flame className="size-3" />
-              {streak}d streak
+              <AnimatedNumber value={streak} />d streak
             </span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
@@ -1522,7 +1547,7 @@ export function ScheduleView({
                 description="Select another highlighted day in the 7-day horizon strip or adjust blocked days and regenerate your schedule."
               />
             ) : (
-              <div className="space-y-3">
+              <StaggerGrid key={selectedDate} className="space-y-3">
                 {selectedDaySessions.map((session, idx) => {
                   const placedBlock = selectedDayPlaced[idx];
                   const isDone = session.status === "done";
@@ -1547,34 +1572,51 @@ export function ScheduleView({
                         : "neutral";
 
                   return (
-                    <Card
-                      key={session.id}
-                      className="rounded-2xl border border-border bg-card py-4 ring-0"
-                    >
-                      <CardContent className="flex flex-col gap-3 px-5 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <span
-                            className={cn(
-                              "mt-1 flex size-5 shrink-0 items-center justify-center rounded-md border",
-                              isDone
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : isMissed
-                                  ? "border-destructive bg-tone-crimson/30 text-destructive"
-                                  : isSkipped
-                                    ? "border-amber-700/40 bg-tone-amber/60 text-tone-amber-foreground"
-                                    : "border-border bg-surface-warm/60 text-muted-foreground"
-                            )}
-                          >
-                            {isDone ? (
-                              <Check className="size-3.5" />
-                            ) : isMissed ? (
-                              <X className="size-3.5" />
-                            ) : isSkipped ? (
-                              <SkipForward className="size-3" />
-                            ) : (
-                              <Clock className="size-3" />
-                            )}
-                          </span>
+                    <StaggerItem key={session.id}>
+                      <m.div
+                        animate={{ opacity: isDone ? 0.86 : 1 }}
+                        transition={{ duration: reducedMotion ? 0.14 : 0.24 }}
+                      >
+                        <Card
+                          className={cn(
+                            "rounded-2xl border py-4 ring-0 transition-[border-color,background-color] duration-200",
+                            isDone
+                              ? "border-tone-sage-foreground/25 bg-tone-sage/20"
+                              : "border-border bg-card"
+                          )}
+                        >
+                          <CardContent className="flex flex-col gap-3 px-5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex min-w-0 items-start gap-3">
+                              <m.span
+                                animate={
+                                  isDone
+                                    ? reducedMotion
+                                      ? { opacity: 1 }
+                                      : { scale: [0.6, 1.18, 1] }
+                                    : { scale: 1 }
+                                }
+                                transition={{ duration: reducedMotion ? 0.14 : 0.24 }}
+                                className={cn(
+                                  "mt-1 flex size-5 shrink-0 items-center justify-center rounded-md border",
+                                  isDone
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : isMissed
+                                      ? "border-destructive bg-tone-crimson/30 text-destructive"
+                                      : isSkipped
+                                        ? "border-amber-700/40 bg-tone-amber/60 text-tone-amber-foreground"
+                                        : "border-border bg-surface-warm/60 text-muted-foreground"
+                                )}
+                              >
+                                {isDone ? (
+                                  <Check className="size-3.5" />
+                                ) : isMissed ? (
+                                  <X className="size-3.5" />
+                                ) : isSkipped ? (
+                                  <SkipForward className="size-3" />
+                                ) : (
+                                  <Clock className="size-3" />
+                                )}
+                              </m.span>
                           <div className="min-w-0 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
                               <StatusBadge
@@ -1629,7 +1671,13 @@ export function ScheduleView({
                             size="sm"
                             variant={isDone ? "secondary" : "default"}
                             disabled={isBusy || isDone}
-                            onClick={() => handleSessionAction(session, "done")}
+                            onClick={(e) =>
+                              handleSessionAction(
+                                session,
+                                "done",
+                                e.currentTarget
+                              )
+                            }
                             className="h-8 rounded-xl px-2.5 text-xs"
                           >
                             {isBusy ? (
@@ -1686,9 +1734,11 @@ export function ScheduleView({
                         </div>
                       </CardContent>
                     </Card>
+                      </m.div>
+                    </StaggerItem>
                   );
                 })}
-              </div>
+              </StaggerGrid>
             )}
           </section>
         </>

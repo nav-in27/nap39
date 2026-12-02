@@ -23,6 +23,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { AnimatedProgressBar } from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
 import {
   createTopicSchema,
@@ -637,12 +638,10 @@ export function SubjectDetailView({
                   {progressPercent}%
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-card">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
+              <AnimatedProgressBar
+                percent={progressPercent}
+                trackClassName="h-2 bg-card"
+              />
             </div>
           </CardContent>
         </Card>

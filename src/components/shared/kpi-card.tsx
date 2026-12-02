@@ -9,6 +9,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { AnimatedProgressBar } from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import type { KpiMetric } from "@/lib/mock";
 
@@ -62,12 +63,10 @@ export function KpiCard({ metric }: KpiCardProps) {
 
         <div className="space-y-1.5">
           {typeof metric.progressPercent === "number" && (
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-primary transition-all"
-                style={{ width: `${Math.min(100, Math.max(0, metric.progressPercent))}%` }}
-              />
-            </div>
+            <AnimatedProgressBar
+              percent={metric.progressPercent}
+              trackClassName="h-1.5"
+            />
           )}
 
           {metric.progressSegments && (

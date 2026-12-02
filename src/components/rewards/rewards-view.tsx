@@ -21,6 +21,12 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/shared/empty-state";
+import {
+  AnimatedNumber,
+  AnimatedProgressBar,
+  StaggerGrid,
+  StaggerItem,
+} from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import type {
   ProgressDashboardPayload,
@@ -110,7 +116,10 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
             </span>
             <div>
               <p className="text-sm font-bold leading-none tabular-nums">
-                {progress.xp.toLocaleString()}{" "}
+                <AnimatedNumber
+                  value={progress.xp}
+                  format={(n) => n.toLocaleString()}
+                />{" "}
                 <span className="text-[10px] font-normal text-muted-foreground">
                   XP
                 </span>
@@ -128,7 +137,7 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
                 Next: Level {progress.level.level + 1}
               </p>
               <p className="text-[10px] text-muted-foreground tabular-nums">
-                {progress.level.remainingToNextLevel} XP to go
+                <AnimatedNumber value={progress.level.remainingToNextLevel} /> XP to go
               </p>
             </div>
           </div>
@@ -137,7 +146,7 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
             <Flame className="size-4" />
             <div>
               <p className="text-xs font-bold leading-none tabular-nums">
-                {progress.effectiveStreak}{" "}
+                <AnimatedNumber value={progress.effectiveStreak} />{" "}
                 {progress.effectiveStreak === 1 ? "Day" : "Days"}
               </p>
               <p className="mt-0.5 text-[9px] font-semibold tracking-wider uppercase">
@@ -186,12 +195,7 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
                     %)
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all"
-                    style={{ width: `${progress.level.percent}%` }}
-                  />
-                </div>
+                <AnimatedProgressBar percent={progress.level.percent} />
               </div>
 
               <div className="space-y-2 rounded-2xl border border-border bg-card p-4">
@@ -204,12 +208,10 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
                     {progress.dailyGoalMinutes} min ({dailyGoalPercent}%)
                   </span>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-tone-olive-foreground transition-all"
-                    style={{ width: `${dailyGoalPercent}%` }}
-                  />
-                </div>
+                <AnimatedProgressBar
+                  percent={dailyGoalPercent}
+                  barClassName="bg-tone-olive-foreground"
+                />
               </div>
             </div>
 
@@ -330,66 +332,67 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
               onAction={() => setFilter("all")}
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <StaggerGrid className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               {filteredAchievements.map((ach) => {
                 const Icon = iconMap[ach.icon];
                 return (
-                  <div
-                    key={ach.code}
-                    className={cn(
-                      "flex flex-col justify-between space-y-3 rounded-2xl border p-4 text-xs transition-colors",
-                      ach.unlocked
-                        ? "border-tone-sage-foreground/25 bg-tone-sage/35"
-                        : "border-border bg-surface-warm/45 opacity-80"
-                    )}
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={cn(
-                            "flex size-9 items-center justify-center rounded-xl border",
-                            ach.unlocked
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border bg-card text-muted-foreground"
-                          )}
-                        >
-                          {ach.unlocked ? (
-                            <Icon className="size-4" />
-                          ) : (
-                            <Lock className="size-4" />
-                          )}
-                        </span>
-                        <StatusBadge
-                          label={`+${ach.xpReward} XP`}
-                          tone={ach.unlocked ? "sage" : "neutral"}
-                        />
-                      </div>
-
-                      <div>
-                        <p className="text-sm font-bold">{ach.title}</p>
-                        <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                          {ach.description}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[10px]">
-                      <span className="font-semibold text-muted-foreground">
-                        {ach.requirementHint}
-                      </span>
-                      {ach.unlocked ? (
-                        <span className="inline-flex items-center gap-1 font-bold text-tone-sage-foreground">
-                          <CheckCircle2 className="size-3" />
-                          Earned
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">Locked</span>
+                  <StaggerItem key={ach.code} className="h-full">
+                    <div
+                      className={cn(
+                        "flex h-full flex-col justify-between space-y-3 rounded-2xl border p-4 text-xs transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-xs motion-reduce:transform-none motion-reduce:transition-none",
+                        ach.unlocked
+                          ? "border-tone-sage-foreground/25 bg-tone-sage/35"
+                          : "border-border bg-surface-warm/45 opacity-80"
                       )}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={cn(
+                              "flex size-9 items-center justify-center rounded-xl border",
+                              ach.unlocked
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-card text-muted-foreground"
+                            )}
+                          >
+                            {ach.unlocked ? (
+                              <Icon className="size-4" />
+                            ) : (
+                              <Lock className="size-4" />
+                            )}
+                          </span>
+                          <StatusBadge
+                            label={`+${ach.xpReward} XP`}
+                            tone={ach.unlocked ? "sage" : "neutral"}
+                          />
+                        </div>
+
+                        <div>
+                          <p className="text-sm font-bold">{ach.title}</p>
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                            {ach.description}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-border/60 pt-2 text-[10px]">
+                        <span className="font-semibold text-muted-foreground">
+                          {ach.requirementHint}
+                        </span>
+                        {ach.unlocked ? (
+                          <span className="inline-flex items-center gap-1 font-bold text-tone-sage-foreground">
+                            <CheckCircle2 className="size-3" />
+                            Earned
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">Locked</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  </StaggerItem>
                 );
               })}
-            </div>
+            </StaggerGrid>
           )}
         </CardContent>
       </Card>

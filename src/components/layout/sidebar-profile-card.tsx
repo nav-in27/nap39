@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Flame, Loader2, LogOut } from "lucide-react";
+import { AnimatedNumber } from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
 import type { AuthenticatedProfile } from "@/lib/db/profile";
 
@@ -81,7 +82,7 @@ export function SidebarProfileCard({
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-tone-amber px-2 py-0.5 text-[10px] font-semibold text-tone-amber-foreground">
           <Flame className="size-3" />
-          {displayStreak}d
+          <AnimatedNumber value={displayStreak} />d
         </span>
       </div>
 

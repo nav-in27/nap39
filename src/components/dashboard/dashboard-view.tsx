@@ -29,6 +29,11 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { notifyUnlockedAchievements } from "@/components/shared/achievement-toast";
 import { StudyHeroArt } from "@/components/dashboard/study-hero-art";
+import {
+  AnimatedProgressBar,
+  StaggerGrid,
+  StaggerItem,
+} from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
 import type { StudySessionWithDetails } from "@/lib/db/schedule";
 import type { SubjectWithStats, TopicWithSubject } from "@/lib/db/subjects";
@@ -553,11 +558,13 @@ export function DashboardView({
 
       {/* 4 KPI Cards */}
       <section aria-label="Study key performance metrics">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StaggerGrid className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {liveKpis.map((metric) => (
-            <KpiCard key={metric.id} metric={metric} />
+            <StaggerItem key={metric.id} className="h-full">
+              <KpiCard metric={metric} />
+            </StaggerItem>
           ))}
-        </div>
+        </StaggerGrid>
       </section>
 
       {/* Main Content Columns */}
@@ -626,12 +633,10 @@ export function DashboardView({
                               {pct}%
                             </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-card">
-                            <div
-                              className="h-full rounded-full bg-primary"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
+                          <AnimatedProgressBar
+                            percent={pct}
+                            trackClassName="h-1.5 bg-card"
+                          />
                         </div>
                       </Link>
                     );
