@@ -64,8 +64,6 @@ import {
   type RecalculationResult,
   type RecalculationSummary,
   type StudyPhase,
-  type TimedFullDayBlock,
-  type TimelineBlockKind,
   type TopicPlannerResult,
 } from "@/lib/scheduler";
 import {
@@ -76,6 +74,7 @@ import {
   buildHorizonDays,
   buildSafeFullDayPlan,
   buildScheduleKpis,
+  buildTimetableMatrixRows,
   buildWeeklyOverviews,
   formatIsoShortLabel,
   formatMinutesLabel,
@@ -130,16 +129,6 @@ interface ScheduleViewProps {
 }
 
 type ScheduleTab = "weekly" | "matrix" | "planner";
-
-const timelineToneClasses: Record<TimelineBlockKind, string> = {
-  study: "bg-primary text-primary-foreground border-primary",
-  college: "bg-surface-sand/75 text-surface-sand-foreground border-surface-sand",
-  meal: "bg-tone-olive text-tone-olive-foreground border-tone-olive",
-  break: "bg-tone-olive/80 text-tone-olive-foreground border-tone-olive/60",
-  commitment:
-    "bg-tone-amber/75 text-tone-amber-foreground border-amber-700/30",
-  free: "bg-muted/75 text-muted-foreground border-border/50",
-};
 
 const phaseToneMap: Record<StudyPhase, "dark" | "amber" | "crimson"> = {
   learn: "dark",
@@ -247,6 +236,16 @@ export function ScheduleView({
         fullDayPlan,
       }),
     [fullDayPlan, horizonDays]
+  );
+
+  const timetableMatrixRows = useMemo(
+    () =>
+      buildTimetableMatrixRows({
+        weeklyOverviews,
+        fullDayPlan,
+        fullDayConfig: plannerForm.fullDay,
+      }),
+    [fullDayPlan, plannerForm.fullDay, weeklyOverviews]
   );
 
   const kpis = useMemo(
@@ -1420,107 +1419,128 @@ export function ScheduleView({
           {/* Full-Day Timetable Matrix */}
           {((activeTab === "weekly" && matrixExpanded) ||
             activeTab === "matrix") && (
-            <Card className="rounded-2xl border border-border bg-card py-5 ring-0">
-              <CardContent className="space-y-4 px-5">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-bold">
-                      Full-Day Timetable Matrix
-                    </h2>
-                    <StatusBadge
-                      label={`Focus: ${selectedDateLabel.dayShort} ${selectedDateLabel.dateNum}`}
-                      tone="dark"
-                    />
-                    <p className="w-full text-xs text-muted-foreground">
-                      Shows college classes, meals, commitments, placed study sessions (&le; {plannerForm.maxSessionMinutes}m), and recovery breaks across your 7-day horizon.
-                    </p>
-                  </div>
+            <section
+              aria-label="Full-Day Timetable Matrix"
+              className="rounded-3xl border border-border/70 bg-[#dfe2d7]/75 px-4 py-6 shadow-[0_1px_3px_rgba(34,31,26,0.04)] sm:px-8 sm:py-8 dark:bg-surface-warm/75"
+            >
+              <div className="flex flex-col items-center gap-1.5 text-center">
+                <h2 className="font-serif text-3xl italic tracking-tight text-[#4c513e] sm:text-[34px] dark:text-foreground">
+                  study schedule
+                </h2>
+                <p className="text-[11px] font-semibold tracking-[0.2em] text-[#757464] uppercase dark:text-muted-foreground">
+                  {horizonDays[0]?.monthShort ?? ""}{" "}
+                  {horizonDays[0]?.dateNum ?? ""} –{" "}
+                  {horizonDays[horizonDays.length - 1]?.monthShort ?? ""}{" "}
+                  {horizonDays[horizonDays.length - 1]?.dateNum ?? ""} · FOCUS:{" "}
+                  {selectedDateLabel.dayShort} {selectedDateLabel.dateNum}
+                </p>
+              </div>
 
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="size-2 rounded-full bg-primary" />
-                      Study Block
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="size-2 rounded-full bg-surface-sand" />
-                      College
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="size-2 rounded-full bg-tone-amber" />
-                      Commitment
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="size-2 rounded-full bg-tone-olive" />
-                      Meal / Break
-                    </span>
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto pb-2">
-                  <div className="grid min-w-[840px] grid-cols-7 gap-2.5">
-                    {weeklyOverviews.map((day) => {
-                      const timeline: TimedFullDayBlock[] =
-                        day.blocks.length > 0
-                          ? day.blocks
-                          : fullDayPlan.freeBlocks.map((fb, idx) => ({
-                              id: `free-${day.date}-${idx}`,
-                              date: day.date,
-                              startTime: fb.startTime,
-                              endTime: fb.endTime,
-                              startMinute: fb.startMinute,
-                              endMinute: fb.endMinute,
-                              durationMinutes: fb.durationMinutes,
-                              kind: "free" as const,
-                              label: "Free Study Window",
-                            }));
-
-                      return (
-                        <div key={day.date} className="space-y-2">
+              <div className="mt-5 rounded-[28px] bg-[#edefe8]/95 px-3 py-5 shadow-[0_1px_2px_rgba(34,31,26,0.03)] sm:px-7 sm:py-7 dark:bg-card/90">
+                <div className="overflow-x-auto pb-1">
+                  <div className="min-w-[780px]">
+                    {/* Day Capsule Headers */}
+                    <div className="grid grid-cols-[108px_repeat(7,minmax(92px,1fr))] items-center gap-x-2 pb-4">
+                      <div />
+                      {weeklyOverviews.map((day) => {
+                        const isSelected = selectedDate === day.date;
+                        return (
                           <button
+                            key={day.date}
                             type="button"
                             onClick={() => setSelectedDate(day.date)}
                             className={cn(
-                              "flex w-full items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors",
-                              selectedDate === day.date
-                                ? "bg-primary text-primary-foreground"
-                                : "bg-muted/80 text-foreground hover:bg-muted"
+                              "flex flex-col items-center justify-center rounded-full px-3 py-2 text-center transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-[0.5px] active:scale-[0.98]",
+                              isSelected
+                                ? "bg-primary text-primary-foreground ring-2 ring-primary/30 ring-offset-2 ring-offset-[#edefe8] dark:ring-offset-card"
+                                : "bg-[#494c3b] text-[#f5f3ec] hover:bg-[#3c3f30] dark:bg-tone-olive dark:text-tone-olive-foreground"
                             )}
                           >
-                            <span>
-                              {day.dayShort} {day.dateLabel}
+                            <span className="text-xs leading-none font-bold tracking-[0.06em] uppercase">
+                              {day.dayShort}
+                            </span>
+                            <span className="mt-0.5 text-[9px] leading-none font-medium tracking-wider opacity-80">
+                              {day.dateLabel}
                             </span>
                           </button>
+                        );
+                      })}
+                    </div>
 
-                          <div className="space-y-1.5">
-                            {timeline.map((block) => (
-                              <div
-                                key={block.id}
-                                className={cn(
-                                  "rounded-xl border px-2 py-2 text-[10px]",
-                                  timelineToneClasses[block.kind]
-                                )}
-                              >
-                                <p className="font-bold tabular-nums opacity-85">
-                                  {block.startTime}–{block.endTime}
-                                </p>
-                                <p className="mt-0.5 line-clamp-2 leading-tight font-semibold">
-                                  {block.label}
-                                </p>
-                                {block.phase && (
-                                  <p className="mt-1 text-[9px] uppercase opacity-80">
-                                    {block.phase} · {block.durationMinutes}m
-                                  </p>
-                                )}
-                              </div>
-                            ))}
+                    {/* Time-Aligned Rows with Continuous Vertical Divider */}
+                    {timetableMatrixRows.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-muted-foreground">
+                        No timetable slots available. Adjust your wake/sleep window in Configure Constraints.
+                      </p>
+                    ) : (
+                      <div>
+                        {timetableMatrixRows.map((row) => (
+                          <div
+                            key={row.id}
+                            className="grid grid-cols-[108px_repeat(7,minmax(92px,1fr))] items-stretch gap-x-2"
+                          >
+                            <div className="flex items-center justify-center border-r border-[#8d8d7a]/55 py-2.5 pr-3 text-xs font-medium text-[#2c2c23] tabular-nums sm:text-[13px] dark:border-border dark:text-foreground/90">
+                              {row.timeLabel}
+                            </div>
+
+                            {row.cells.map((cell) => {
+                              const isSelectedCol = selectedDate === cell.date;
+                              return (
+                                <button
+                                  key={`${row.id}-${cell.date}`}
+                                  type="button"
+                                  title={cell.tooltip}
+                                  onClick={() => setSelectedDate(cell.date)}
+                                  className={cn(
+                                    "flex min-h-[44px] flex-col items-center justify-center rounded-lg px-1.5 py-2 text-center transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04]"
+                                  )}
+                                >
+                                  {cell.kind === "study" ? (
+                                    <>
+                                      <span
+                                        className={cn(
+                                          "line-clamp-2 text-[11px] leading-tight font-bold tracking-[0.04em] text-[#26251d] uppercase dark:text-foreground",
+                                          isSelectedCol && "underline decoration-[#494c3b]/45 underline-offset-2",
+                                          cell.isContinuation && "opacity-65"
+                                        )}
+                                      >
+                                        {cell.primaryLabel}
+                                      </span>
+                                      {!cell.isContinuation &&
+                                        cell.secondaryLabel && (
+                                          <span className="mt-0.5 line-clamp-1 text-[10px] leading-tight text-muted-foreground">
+                                            {cell.secondaryLabel}
+                                          </span>
+                                        )}
+                                    </>
+                                  ) : cell.kind === "college" ? (
+                                    <span className="line-clamp-2 text-[11px] font-semibold tracking-[0.04em] text-[#494c3b] uppercase dark:text-tone-sage-foreground">
+                                      {cell.primaryLabel}
+                                    </span>
+                                  ) : cell.kind === "commitment" ? (
+                                    <span className="line-clamp-2 text-[11px] font-semibold tracking-[0.03em] text-tone-amber-foreground">
+                                      {cell.primaryLabel}
+                                    </span>
+                                  ) : cell.kind === "meal" ? (
+                                    <span className="line-clamp-1 text-[11px] font-medium text-muted-foreground">
+                                      {cell.primaryLabel}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] font-medium tracking-[0.06em] text-[#757566] uppercase dark:text-muted-foreground/70">
+                                      {cell.primaryLabel}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
-                        </div>
-                      );
-                    })}
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
           )}
 
           {/* Selected Day Topic-Wise Sessions */}

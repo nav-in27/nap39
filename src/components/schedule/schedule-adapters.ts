@@ -12,6 +12,7 @@ import {
   type PlannedSession,
   type StudyPhase,
   type TimedFullDayBlock,
+  type TimelineBlockKind,
 } from "@/lib/scheduler";
 
 export interface HorizonDaySummary {
@@ -37,6 +38,25 @@ export interface WeeklyDayOverview {
   examNames: string[];
   totalMinutes: number;
   blocks: TimedFullDayBlock[];
+}
+
+export interface TimetableMatrixCell {
+  date: string;
+  kind: TimelineBlockKind;
+  primaryLabel: string;
+  secondaryLabel: string | null;
+  tooltip: string;
+  phase?: StudyPhase;
+  isBlocked: boolean;
+  isContinuation: boolean;
+}
+
+export interface TimetableMatrixRow {
+  id: string;
+  startMinute: number;
+  endMinute: number;
+  timeLabel: string;
+  cells: TimetableMatrixCell[];
 }
 
 const WEEKDAY_SHORT = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"] as const;
@@ -206,6 +226,197 @@ export function buildWeeklyOverviews(params: {
       blocks: allBlocks,
     };
   });
+}
+
+function parseClockMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : 0;
+}
+
+export function formatCompactClock(hhmm: string): string {
+  const [hStr, mStr] = hhmm.split(":");
+  if (!hStr || !mStr) return hhmm;
+  return `${Number(hStr)}:${mStr}`;
+}
+
+export function formatCompactTimeRange(startTime: string, endTime: string): string {
+  return `${formatCompactClock(startTime)}-${formatCompactClock(endTime)}`;
+}
+
+const BLOCK_KIND_PRIORITY: Record<TimelineBlockKind, number> = {
+  study: 5,
+  commitment: 4,
+  college: 3,
+  meal: 2,
+  free: 1,
+  break: 0,
+};
+
+function buildBaselineDayBlocks(
+  day: WeeklyDayOverview,
+  config: FullDayConfig,
+  freeBlocks: FullDayPlanResult["freeBlocks"]
+): TimedFullDayBlock[] {
+  const baseline: TimedFullDayBlock[] = [];
+  const pushBusy = (
+    items: FullDayConfig["collegeBlocks"],
+    kind: "college" | "meal" | "commitment",
+    fallbackLabel: string
+  ) => {
+    items.forEach((item, idx) => {
+      const startMinute = parseClockMinutes(item.start);
+      const endMinute = parseClockMinutes(item.end);
+      if (endMinute > startMinute) {
+        baseline.push({
+          id: `${kind}-${day.date}-${idx}`,
+          date: day.date,
+          startTime: item.start,
+          endTime: item.end,
+          startMinute,
+          endMinute,
+          durationMinutes: endMinute - startMinute,
+          kind,
+          label: item.label?.trim() || fallbackLabel,
+        });
+      }
+    });
+  };
+
+  pushBusy(config.collegeBlocks, "college", "College");
+  pushBusy(config.meals, "meal", "Meal");
+  pushBusy(config.commitments, "commitment", "Commitment");
+
+  freeBlocks.forEach((fb, idx) => {
+    baseline.push({
+      id: `free-${day.date}-${idx}`,
+      date: day.date,
+      startTime: fb.startTime,
+      endTime: fb.endTime,
+      startMinute: fb.startMinute,
+      endMinute: fb.endMinute,
+      durationMinutes: fb.durationMinutes,
+      kind: "free",
+      label: day.isBlocked ? "OFF DAY" : "VACANT",
+    });
+  });
+
+  baseline.sort((a, b) => a.startMinute - b.startMinute);
+  return baseline;
+}
+
+function formatMinutesAsClock(totalMinutes: number): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/**
+ * Converts 7-day schedules into horizontal time-slot rows (`TIME` x `DAY`) matching
+ * the minimalist class-schedule matrix aesthetic while preserving every scheduled block.
+ */
+export function buildTimetableMatrixRows(params: {
+  weeklyOverviews: WeeklyDayOverview[];
+  fullDayPlan: FullDayPlanResult;
+  fullDayConfig: FullDayConfig;
+}): TimetableMatrixRow[] {
+  const { weeklyOverviews, fullDayPlan, fullDayConfig } = params;
+  if (weeklyOverviews.length === 0) return [];
+
+  const resolvedDayBlocks = weeklyOverviews.map((day) => {
+    const nonBreak = day.blocks.filter((b) => b.kind !== "break");
+    return {
+      day,
+      blocks:
+        nonBreak.length > 0
+          ? nonBreak
+          : buildBaselineDayBlocks(day, fullDayConfig, fullDayPlan.freeBlocks),
+    };
+  });
+
+  const boundarySet = new Set<number>();
+  for (const { blocks } of resolvedDayBlocks) {
+    for (const b of blocks) {
+      if (b.endMinute > b.startMinute) {
+        boundarySet.add(b.startMinute);
+        boundarySet.add(b.endMinute);
+      }
+    }
+  }
+
+  const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
+  const rows: TimetableMatrixRow[] = [];
+
+  for (let i = 0; i < boundaries.length - 1; i += 1) {
+    const startMinute = boundaries[i];
+    const endMinute = boundaries[i + 1];
+    const duration = endMinute - startMinute;
+    if (duration <= 0) continue;
+
+    let hasScheduledContent = false;
+    let hasSubstantialFree = false;
+
+    const cells: TimetableMatrixCell[] = resolvedDayBlocks.map(({ day, blocks }) => {
+      const candidates = blocks.filter(
+        (b) => b.startMinute < endMinute && b.endMinute > startMinute
+      );
+      candidates.sort(
+        (a, b) => BLOCK_KIND_PRIORITY[b.kind] - BLOCK_KIND_PRIORITY[a.kind]
+      );
+      const best = candidates[0];
+
+      if (!best || best.kind === "free") {
+        if (duration >= 25) hasSubstantialFree = true;
+        return {
+          date: day.date,
+          kind: "free",
+          primaryLabel: day.isBlocked ? "OFF DAY" : "VACANT",
+          secondaryLabel: null,
+          tooltip: `${day.dayShort} ${day.dateLabel}: ${day.isBlocked ? "Blocked Rest Day" : "Vacant Study Slot"}`,
+          isBlocked: day.isBlocked,
+          isContinuation: false,
+        };
+      }
+
+      hasScheduledContent = true;
+      const isContinuation = best.startMinute < startMinute;
+      const primaryLabel =
+        best.kind === "study"
+          ? best.subjectName?.trim() || best.label
+          : best.label;
+      const secondaryLabel =
+        best.kind === "study" ? (best.topicName?.trim() ?? null) : null;
+
+      return {
+        date: day.date,
+        kind: best.kind,
+        primaryLabel,
+        secondaryLabel,
+        tooltip: `${day.dayShort} ${day.dateLabel} · ${best.startTime}–${best.endTime} · ${best.label}`,
+        phase: best.phase,
+        isBlocked: day.isBlocked,
+        isContinuation,
+      };
+    });
+
+    if (!hasScheduledContent && (!hasSubstantialFree || duration < 30)) {
+      continue;
+    }
+
+    rows.push({
+      id: `slot-${startMinute}-${endMinute}`,
+      startMinute,
+      endMinute,
+      timeLabel: formatCompactTimeRange(
+        formatMinutesAsClock(startMinute),
+        formatMinutesAsClock(endMinute)
+      ),
+      cells,
+    });
+  }
+
+  return rows;
 }
 
 export function buildScheduleKpis(params: {
