@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabasePublicEnv, isSupabaseConfigured } from "@/lib/db/env";
+import { getVerifiedServerUser } from "@/lib/db/fast-auth";
 import type { Database } from "@/lib/db/types";
 
 const AUTH_ROUTES = new Set(["/login", "/signup"]);
@@ -68,9 +69,7 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getVerifiedServerUser(supabase, { allowRefresh: true });
 
   if (pathname.startsWith("/api/")) {
     return response;

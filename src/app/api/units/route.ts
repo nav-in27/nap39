@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
 import { createUnitSchema } from "@/lib/db/schemas";
+import { UNIT_COLUMNS } from "@/lib/db/subjects";
 
 export async function POST(request: Request) {
   const auth = await requireApiUser();
@@ -27,7 +28,7 @@ export async function POST(request: Request) {
       name: parsed.data.name,
       order_index: parsed.data.orderIndex ?? 0,
     })
-    .select("*")
+    .select(UNIT_COLUMNS)
     .single();
 
   if (error || !unit) {

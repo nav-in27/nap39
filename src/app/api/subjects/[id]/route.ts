@@ -5,7 +5,7 @@ import {
   updateSubjectSchema,
   uuidParamSchema,
 } from "@/lib/db/schemas";
-import { getSubjectDetail } from "@/lib/db/subjects";
+import { getSubjectDetail, SUBJECT_COLUMNS } from "@/lib/db/subjects";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -72,7 +72,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     .update(updates)
     .eq("id", parsedId.data)
     .eq("user_id", auth.user.id)
-    .select("*")
+    .select(SUBJECT_COLUMNS)
     .maybeSingle();
 
   if (error) {

@@ -3,9 +3,11 @@ import { z } from "zod";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
 import { evaluateAndUnlockAchievements } from "@/lib/db/gamification";
 import { ensureSpacedRevisionsForTopic } from "@/lib/db/revisions";
-import { listUserStudySessions } from "@/lib/db/schedule";
+import {
+  buildDetailedStudySessions,
+} from "@/lib/db/schedule";
 import { formatZodError, uuidParamSchema } from "@/lib/db/schemas";
-import { listSubjectsWithStats, listUserTopics } from "@/lib/db/subjects";
+import { listSubjectsAndTopics } from "@/lib/db/subjects";
 import type { StudySessionInsert, StudySessionRow, StudySessionStatus } from "@/lib/db/types";
 import { applySessionCompletionRewards } from "@/lib/gamification";
 import {
@@ -155,26 +157,26 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: msg }, { status: 500 });
     }
 
-    const { data: updatedSession, error: updateSessError } = await auth.supabase
-      .from("study_sessions")
-      .update({ status: "done" })
-      .eq("id", existingSession.id)
-      .eq("user_id", auth.user.id)
-      .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
-      .single();
-
-    if (updateSessError || !updatedSession) {
-      return NextResponse.json(
-        { error: `Failed to complete study session: ${updateSessError?.message ?? "Unknown"}` },
-        { status: 500 }
-      );
-    }
-
     const topicRow = topicRes.data;
     const profileRow = profileRes.data;
 
     // Avoid granting duplicate XP if the session was already marked done
     if (existingSession.status === "done") {
+      const { data: updatedSession, error: updateSessError } = await auth.supabase
+        .from("study_sessions")
+        .update({ status: "done" })
+        .eq("id", existingSession.id)
+        .eq("user_id", auth.user.id)
+        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
+        .single();
+
+      if (updateSessError || !updatedSession) {
+        return NextResponse.json(
+          { error: `Failed to complete study session: ${updateSessError?.message ?? "Unknown"}` },
+          { status: 500 }
+        );
+      }
+
       return NextResponse.json({
         ok: true,
         action,
@@ -231,39 +233,27 @@ export async function PATCH(request: Request, context: RouteContext) {
       completedMinutesBeforeToday,
     });
 
-    if (topicRow) {
-      const { error: topicUpdateError } = await auth.supabase
-        .from("topics")
-        .update({ status: rewards.nextTopicStatus })
-        .eq("id", topicRow.id)
-        .eq("user_id", auth.user.id);
+    const shouldCreateRevisions =
+      Boolean(topicRow) &&
+      rewards.nextTopicStatus === "done" &&
+      topicRow!.status !== "done";
 
-      if (topicUpdateError) {
-        return NextResponse.json(
-          { error: `Session saved, but failed to update topic status: ${topicUpdateError.message}` },
-          { status: 500 }
-        );
-      }
-
-      if (
-        rewards.nextTopicStatus === "done" &&
-        topicRow.status !== "done"
-      ) {
-        try {
-          await ensureSpacedRevisionsForTopic(auth.supabase, {
-            userId: auth.user.id,
-            topicId: topicRow.id,
-            completedDate: activityDate,
-          });
-        } catch {
-          // Non-blocking: session & topic update already committed cleanly.
-        }
-      }
-    }
-
-    const { error: profileUpdateError } = await auth.supabase
-      .from("profiles")
-      .upsert(
+    const [sessionUpdateRes, topicUpdateRes, profileUpdateRes] = await Promise.all([
+      auth.supabase
+        .from("study_sessions")
+        .update({ status: "done" })
+        .eq("id", existingSession.id)
+        .eq("user_id", auth.user.id)
+        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
+        .single(),
+      topicRow
+        ? auth.supabase
+            .from("topics")
+            .update({ status: rewards.nextTopicStatus })
+            .eq("id", topicRow.id)
+            .eq("user_id", auth.user.id)
+        : Promise.resolve({ error: null }),
+      auth.supabase.from("profiles").upsert(
         {
           id: auth.user.id,
           xp: rewards.nextXp,
@@ -271,18 +261,40 @@ export async function PATCH(request: Request, context: RouteContext) {
           last_active_date: rewards.nextLastActiveDate,
         },
         { onConflict: "id" }
-      );
+      ),
+      shouldCreateRevisions
+        ? ensureSpacedRevisionsForTopic(auth.supabase, {
+            userId: auth.user.id,
+            topicId: topicRow!.id,
+            completedDate: activityDate,
+          }).catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
-    if (profileUpdateError) {
+    const { data: updatedSession, error: updateSessError } = sessionUpdateRes;
+    if (updateSessError || !updatedSession) {
       return NextResponse.json(
-        { error: `Session saved, but failed to update XP/streak: ${profileUpdateError.message}` },
+        { error: `Failed to complete study session: ${updateSessError?.message ?? "Unknown"}` },
+        { status: 500 }
+      );
+    }
+    if (topicUpdateRes.error) {
+      return NextResponse.json(
+        { error: `Session saved, but failed to update topic status: ${topicUpdateRes.error.message}` },
+        { status: 500 }
+      );
+    }
+    if (profileUpdateRes.error) {
+      return NextResponse.json(
+        { error: `Session saved, but failed to update XP/streak: ${profileUpdateRes.error.message}` },
         { status: 500 }
       );
     }
 
     const achSummary = await evaluateAndUnlockAchievements(
       auth.supabase,
-      auth.user.id
+      auth.user.id,
+      { xp: rewards.nextXp, streak: rewards.nextStreak }
     );
 
     return NextResponse.json({
@@ -339,11 +351,27 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   try {
-    const [subjects, topics, allSessions] = await Promise.all([
-      listSubjectsWithStats(auth.supabase, auth.user.id),
-      listUserTopics(auth.supabase, auth.user.id),
-      listUserStudySessions(auth.supabase, auth.user.id),
+    const [{ subjects, topics }, sessionsRes] = await Promise.all([
+      listSubjectsAndTopics(auth.supabase, auth.user.id),
+      auth.supabase
+        .from("study_sessions")
+        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
+        .eq("user_id", auth.user.id)
+        .order("planned_date", { ascending: true })
+        .order("created_at", { ascending: true }),
     ]);
+
+    if (sessionsRes.error) {
+      throw new Error(
+        `Failed to load study sessions: ${sessionsRes.error.message}`
+      );
+    }
+
+    const allSessions = buildDetailedStudySessions(
+      sessionsRes.data ?? [],
+      topics,
+      subjects
+    );
 
     const recalcStartDate =
       existingSession.planned_date < todayDate

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -21,12 +22,30 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { ProgressCharts } from "@/components/rewards/progress-charts";
 import type {
   ProgressDashboardPayload,
   UserAchievementStatus,
 } from "@/lib/db/gamification";
 import { DAILY_GOAL_BONUS_XP } from "@/lib/gamification";
+
+const ProgressCharts = dynamic(
+  () =>
+    import("@/components/rewards/progress-charts").then(
+      (mod) => mod.ProgressCharts
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        aria-hidden="true"
+        className="grid gap-4 lg:grid-cols-2"
+      >
+        <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
+        <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
+      </div>
+    ),
+  }
+);
 
 interface RewardsViewProps {
   progress: ProgressDashboardPayload;

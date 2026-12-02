@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { listUserTopics, type TopicWithSubject } from "./subjects";
+import { listUserTopics, TOPIC_COLUMNS, type TopicWithSubject } from "./subjects";
 import type {
   Database,
   FlashcardRow,
@@ -141,32 +141,18 @@ export async function ensureSpacedRevisionsForTopic(
   return created ?? [];
 }
 
-export async function listUserRevisionsWithContext(
-  supabase: SupabaseClient<Database>,
-  userId: string,
+export function buildRevisionsWithContext(
+  revisionRows: readonly RevisionRow[],
+  topics: readonly TopicWithSubject[],
   todayDate: string
-): Promise<{
+): {
   dueRevisions: RevisionWithTopicContext[];
   allRevisions: RevisionWithTopicContext[];
-}> {
-  const [revisionsRes, topics] = await Promise.all([
-    supabase
-      .from("revisions")
-      .select("id, topic_id, user_id, due_date, interval_days, stage, done, created_at")
-      .eq("user_id", userId)
-      .order("due_date", { ascending: true })
-      .order("stage", { ascending: true }),
-    listUserTopics(supabase, userId),
-  ]);
-
-  if (revisionsRes.error) {
-    throw new Error(`Failed to load revisions: ${revisionsRes.error.message}`);
-  }
-
+} {
   const topicMap = new Map(topics.map((t) => [t.id, t]));
   const allRevisions: RevisionWithTopicContext[] = [];
 
-  for (const rev of revisionsRes.data ?? []) {
+  for (const rev of revisionRows) {
     const topic = topicMap.get(rev.topic_id);
     if (!topic) continue;
     allRevisions.push({
@@ -189,41 +175,52 @@ export async function listUserRevisionsWithContext(
   };
 }
 
-export async function listUserWeakTopics(
+export async function listUserRevisionsWithContext(
   supabase: SupabaseClient<Database>,
-  userId: string
-): Promise<WeakTopicReport[]> {
-  const [topics, quizzesRes, attemptsRes] = await Promise.all([
-    listUserTopics(supabase, userId),
+  userId: string,
+  todayDate: string,
+  preloadedTopics?: readonly TopicWithSubject[]
+): Promise<{
+  dueRevisions: RevisionWithTopicContext[];
+  allRevisions: RevisionWithTopicContext[];
+}> {
+  const [revisionsRes, topics] = await Promise.all([
     supabase
-      .from("quizzes")
-      .select("id, topic_id")
-      .eq("user_id", userId),
-    supabase
-      .from("quiz_attempts")
-      .select("id, quiz_id, score, total, created_at")
+      .from("revisions")
+      .select("id, topic_id, user_id, due_date, interval_days, stage, done, created_at")
       .eq("user_id", userId)
-      .order("created_at", { ascending: false }),
+      .order("due_date", { ascending: true })
+      .order("stage", { ascending: true }),
+    preloadedTopics
+      ? Promise.resolve(preloadedTopics)
+      : listUserTopics(supabase, userId),
   ]);
 
-  if (quizzesRes.error) {
-    throw new Error(`Failed to load quizzes: ${quizzesRes.error.message}`);
-  }
-  if (attemptsRes.error) {
-    throw new Error(
-      `Failed to load quiz attempts: ${attemptsRes.error.message}`
-    );
+  if (revisionsRes.error) {
+    throw new Error(`Failed to load revisions: ${revisionsRes.error.message}`);
   }
 
-  const quizToTopic = new Map(
-    (quizzesRes.data ?? []).map((q) => [q.id, q.topic_id])
-  );
+  return buildRevisionsWithContext(revisionsRes.data ?? [], topics, todayDate);
+}
+
+export function buildWeakTopicReports(
+  topics: readonly TopicWithSubject[],
+  quizzes: ReadonlyArray<{ id: string; topic_id: string }>,
+  attempts: ReadonlyArray<{
+    id: string;
+    quiz_id: string;
+    score: number;
+    total: number;
+    created_at: string;
+  }>
+): WeakTopicReport[] {
+  const quizToTopic = new Map(quizzes.map((q) => [q.id, q.topic_id]));
   const attemptsByTopic = new Map<
     string,
     { latestScore: number; latestTotal: number; count: number }
   >();
 
-  for (const attempt of attemptsRes.data ?? []) {
+  for (const attempt of attempts) {
     const topicId = quizToTopic.get(attempt.quiz_id);
     if (!topicId) continue;
     const prev = attemptsByTopic.get(topicId);
@@ -259,16 +256,54 @@ export async function listUserWeakTopics(
   return identifyWeakTopics(candidates);
 }
 
+export async function listUserWeakTopics(
+  supabase: SupabaseClient<Database>,
+  userId: string,
+  preloadedTopics?: readonly TopicWithSubject[]
+): Promise<WeakTopicReport[]> {
+  const [topics, quizzesRes, attemptsRes] = await Promise.all([
+    preloadedTopics
+      ? Promise.resolve(preloadedTopics)
+      : listUserTopics(supabase, userId),
+    supabase
+      .from("quizzes")
+      .select("id, topic_id")
+      .eq("user_id", userId),
+    supabase
+      .from("quiz_attempts")
+      .select("id, quiz_id, score, total, created_at")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false }),
+  ]);
+
+  if (quizzesRes.error) {
+    throw new Error(`Failed to load quizzes: ${quizzesRes.error.message}`);
+  }
+  if (attemptsRes.error) {
+    throw new Error(
+      `Failed to load quiz attempts: ${attemptsRes.error.message}`
+    );
+  }
+
+  return buildWeakTopicReports(
+    topics,
+    quizzesRes.data ?? [],
+    attemptsRes.data ?? []
+  );
+}
+
 export async function getTopicStudyBundle(
   supabase: SupabaseClient<Database>,
   userId: string,
   topicId: string
 ): Promise<TopicStudyBundle | null> {
-  const topics = await listUserTopics(supabase, userId);
-  const topic = topics.find((t) => t.id === topicId);
-  if (!topic) return null;
-
-  const [revisionsRes, flashcardsRes, quizRes] = await Promise.all([
+  const [topicRes, revisionsRes, flashcardsRes, quizRes] = await Promise.all([
+    supabase
+      .from("topics")
+      .select(`${TOPIC_COLUMNS}, subjects(name)`)
+      .eq("id", topicId)
+      .eq("user_id", userId)
+      .maybeSingle(),
     supabase
       .from("revisions")
       .select("id, topic_id, user_id, due_date, interval_days, stage, done, created_at")
@@ -282,7 +317,9 @@ export async function getTopicStudyBundle(
       .order("created_at", { ascending: true }),
     supabase
       .from("quizzes")
-      .select("id, topic_id, user_id, created_at")
+      .select(
+        "id, topic_id, user_id, created_at, quiz_questions(id, quiz_id, question, options, correct_index, explanation, created_at), quiz_attempts(id, user_id, quiz_id, score, total, created_at)"
+      )
       .eq("user_id", userId)
       .eq("topic_id", topicId)
       .order("created_at", { ascending: false })
@@ -290,6 +327,12 @@ export async function getTopicStudyBundle(
       .maybeSingle(),
   ]);
 
+  if (topicRes.error) {
+    throw new Error(`Failed to load topic: ${topicRes.error.message}`);
+  }
+  if (!topicRes.data) {
+    return null;
+  }
   if (revisionsRes.error) {
     throw new Error(`Failed to load topic revisions: ${revisionsRes.error.message}`);
   }
@@ -300,42 +343,51 @@ export async function getTopicStudyBundle(
     throw new Error(`Failed to load topic quiz: ${quizRes.error.message}`);
   }
 
+  const rawTopic = topicRes.data as typeof topicRes.data & {
+    subjects?: { name: string } | { name: string }[] | null;
+  };
+  const joinedSubject = Array.isArray(rawTopic.subjects)
+    ? rawTopic.subjects[0]
+    : rawTopic.subjects;
+  const topic: TopicWithSubject = {
+    id: rawTopic.id,
+    unit_id: rawTopic.unit_id,
+    subject_id: rawTopic.subject_id,
+    user_id: rawTopic.user_id,
+    name: rawTopic.name,
+    difficulty: rawTopic.difficulty,
+    importance: rawTopic.importance,
+    confidence: rawTopic.confidence,
+    status: rawTopic.status,
+    estimated_minutes: rawTopic.estimated_minutes,
+    created_at: rawTopic.created_at,
+    subjectName: joinedSubject?.name ?? "Subject",
+  };
+
   const { shortNotes, flashcards } = splitFlashcardRows(
     flashcardsRes.data ?? []
   );
 
+  const quizRow = quizRes.data as
+    | (Record<string, unknown> & {
+        id: string;
+        quiz_questions?: QuizQuestionRow[];
+        quiz_attempts?: QuizAttemptRow[];
+      })
+    | null;
+
   let quizQuestions: ParsedQuizQuestion[] = [];
   let quizAttempts: QuizAttemptRow[] = [];
-  const quizRow = quizRes.data;
 
   if (quizRow) {
-    const [questionsRes, attemptsRes] = await Promise.all([
-      supabase
-        .from("quiz_questions")
-        .select("id, quiz_id, question, options, correct_index, explanation, created_at")
-        .eq("quiz_id", quizRow.id)
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("quiz_attempts")
-        .select("id, user_id, quiz_id, score, total, created_at")
-        .eq("user_id", userId)
-        .eq("quiz_id", quizRow.id)
-        .order("created_at", { ascending: false }),
-    ]);
-
-    if (questionsRes.error) {
-      throw new Error(
-        `Failed to load quiz questions: ${questionsRes.error.message}`
-      );
-    }
-    if (attemptsRes.error) {
-      throw new Error(
-        `Failed to load quiz attempts: ${attemptsRes.error.message}`
-      );
-    }
-
-    quizQuestions = mapQuizQuestionRows(questionsRes.data ?? []);
-    quizAttempts = attemptsRes.data ?? [];
+    const rawQuestions = [...(quizRow.quiz_questions ?? [])].sort((a, b) =>
+      a.created_at.localeCompare(b.created_at)
+    );
+    const rawAttempts = [...(quizRow.quiz_attempts ?? [])]
+      .filter((a) => a.user_id === userId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    quizQuestions = mapQuizQuestionRows(rawQuestions);
+    quizAttempts = rawAttempts;
   }
 
   return {

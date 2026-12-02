@@ -2,25 +2,28 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { UploadView } from "@/components/upload/upload-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
-import { getAuthenticatedProfile } from "@/lib/db/profile";
+import {
+  getAuthenticatedUser,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
 import { listSubjectsWithStats, type SubjectWithStats } from "@/lib/db/subjects";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import { uploadData } from "@/lib/mock";
 
 async function UploadContent() {
-  const auth = await getAuthenticatedProfile();
-  if (!auth) {
+  const user = await getAuthenticatedUser();
+  if (!user) {
     redirect("/login");
   }
 
   let subjects: SubjectWithStats[] = [];
   let loadError: string | null = null;
 
-  if (!auth.schemaMissing) {
-    try {
-      const supabase = await createSupabaseServerClient();
-      subjects = await listSubjectsWithStats(supabase, auth.user.id);
-    } catch (error) {
+  try {
+    const supabase = await createSupabaseServerClient();
+    subjects = await listSubjectsWithStats(supabase, user.id);
+  } catch (error) {
+    if (!isMissingDatabaseSchemaError(error)) {
       loadError =
         error instanceof Error ? error.message : "Failed to load subjects.";
     }
@@ -28,7 +31,7 @@ async function UploadContent() {
 
   return (
     <UploadView
-      userId={auth.user.id}
+      userId={user.id}
       initialSubjects={subjects}
       template={uploadData}
       loadError={loadError}

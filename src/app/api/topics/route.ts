@@ -5,7 +5,7 @@ import {
   formatZodError,
   uuidParamSchema,
 } from "@/lib/db/schemas";
-import { listUserTopics } from "@/lib/db/subjects";
+import { listUserTopics, TOPIC_COLUMNS } from "@/lib/db/subjects";
 
 export async function GET(request: NextRequest) {
   const auth = await requireApiUser();
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
 
     const { data: topics, error } = await auth.supabase
       .from("topics")
-      .select("*")
+      .select(TOPIC_COLUMNS)
       .eq("user_id", auth.user.id)
       .eq("subject_id", parsedId.data)
       .order("created_at", { ascending: true });
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       estimated_minutes: parsed.data.estimatedMinutes,
       status: parsed.data.status,
     })
-    .select("*")
+    .select(TOPIC_COLUMNS)
     .single();
 
   if (error || !topic) {

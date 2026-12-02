@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
-import { listSubjectsWithStats, listUserTopics } from "@/lib/db/subjects";
+import { listSubjectsAndTopics } from "@/lib/db/subjects";
 import type { StudySessionInsert, StudySessionRow } from "@/lib/db/types";
 import {
   formatUtcDateIso,
@@ -44,10 +44,10 @@ export async function POST(request: Request) {
   const todayDate = requestedToday ?? formatUtcDateIso(new Date());
 
   try {
-    const [subjects, topics] = await Promise.all([
-      listSubjectsWithStats(auth.supabase, auth.user.id),
-      listUserTopics(auth.supabase, auth.user.id),
-    ]);
+    const { subjects, topics } = await listSubjectsAndTopics(
+      auth.supabase,
+      auth.user.id
+    );
 
     if (topics.length === 0) {
       return NextResponse.json(

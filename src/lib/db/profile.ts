@@ -3,8 +3,12 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { connection } from "next/server";
 import { z } from "zod";
 import { isSupabaseConfigured } from "./env";
+import { getVerifiedServerUser } from "./fast-auth";
 import { createSupabaseServerClient } from "./supabase-server";
 import type { Database, ProfileRow } from "./types";
+
+const PROFILE_COLUMNS =
+  "id, name, xp, streak, last_active_date, created_at" as const;
 
 const userMetadataNameSchema = z.object({
   full_name: z.string().trim().min(1).optional(),
@@ -78,7 +82,7 @@ export async function ensureUserProfile(
 ): Promise<ProfileRow> {
   const { data: existing, error: selectError } = await supabase
     .from("profiles")
-    .select("*")
+    .select(PROFILE_COLUMNS)
     .eq("id", user.id)
     .maybeSingle();
 
@@ -108,7 +112,7 @@ export async function ensureUserProfile(
       },
       { onConflict: "id" }
     )
-    .select("*")
+    .select(PROFILE_COLUMNS)
     .single();
 
   if (upsertError || !inserted) {
@@ -125,25 +129,27 @@ export async function ensureUserProfile(
   return inserted;
 }
 
+const resolveRequestUser = cache(async (): Promise<User | null> => {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  const supabase = await createSupabaseServerClient();
+  return getVerifiedServerUser(supabase);
+});
+
 const resolveRequestProfile = cache(
   async (): Promise<{
     user: User;
     profile: AuthenticatedProfile;
     schemaMissing: boolean;
   } | null> => {
-    if (!isSupabaseConfigured()) {
+    const user = await resolveRequestUser();
+    if (!user) {
       return null;
     }
 
     const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-
-    if (error || !user) {
-      return null;
-    }
 
     try {
       const row = await ensureUserProfile(supabase, user);
@@ -186,6 +192,11 @@ const resolveRequestProfile = cache(
  * Awaits `connection()` first so Cache Components prerendering defers auth/time checks to request time,
  * then shares a single per-request resolution via React `cache()`.
  */
+export async function getAuthenticatedUser(): Promise<User | null> {
+  await connection();
+  return resolveRequestUser();
+}
+
 export async function getAuthenticatedProfile(): Promise<{
   user: User;
   profile: AuthenticatedProfile;

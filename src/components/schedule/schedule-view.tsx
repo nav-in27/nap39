@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -206,39 +206,60 @@ export function ScheduleView({
   const [activeShareToken, setActiveShareToken] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
 
-  const horizonDays = buildHorizonDays({
-    startDate: horizonStart,
-    todayDate,
-    sessions,
-    subjects,
-    blockedDays: plannerForm.blockedDays,
-  });
-
-  const fullDayPlan: FullDayPlanResult = buildSafeFullDayPlan(
-    sessions,
-    todayDate,
-    plannerForm.fullDay,
-    phaseOverrides
+  const horizonDays = useMemo(
+    () =>
+      buildHorizonDays({
+        startDate: horizonStart,
+        todayDate,
+        sessions,
+        subjects,
+        blockedDays: plannerForm.blockedDays,
+      }),
+    [horizonStart, plannerForm.blockedDays, sessions, subjects, todayDate]
   );
 
-  const weeklyOverviews = buildWeeklyOverviews({
-    horizonDays,
-    fullDayPlan,
-  });
-
-  const kpis = buildScheduleKpis({
-    sessions,
-    subjects,
-    fullDayPlan,
-    todayDate,
-  });
-
-  const selectedDaySessions = sessions.filter(
-    (s) => s.planned_date === selectedDate
+  const fullDayPlan: FullDayPlanResult = useMemo(
+    () =>
+      buildSafeFullDayPlan(
+        sessions,
+        todayDate,
+        plannerForm.fullDay,
+        phaseOverrides
+      ),
+    [phaseOverrides, plannerForm.fullDay, sessions, todayDate]
   );
-  const selectedDayPlaced = (
-    fullDayPlan.dailyTimeline[selectedDate] ?? []
-  ).filter((b) => b.kind === "study");
+
+  const weeklyOverviews = useMemo(
+    () =>
+      buildWeeklyOverviews({
+        horizonDays,
+        fullDayPlan,
+      }),
+    [fullDayPlan, horizonDays]
+  );
+
+  const kpis = useMemo(
+    () =>
+      buildScheduleKpis({
+        sessions,
+        subjects,
+        fullDayPlan,
+        todayDate,
+      }),
+    [fullDayPlan, sessions, subjects, todayDate]
+  );
+
+  const selectedDaySessions = useMemo(
+    () => sessions.filter((s) => s.planned_date === selectedDate),
+    [selectedDate, sessions]
+  );
+  const selectedDayPlaced = useMemo(
+    () =>
+      (fullDayPlan.dailyTimeline[selectedDate] ?? []).filter(
+        (b) => b.kind === "study"
+      ),
+    [fullDayPlan.dailyTimeline, selectedDate]
+  );
 
   const hasPlanAlerts =
     !bannerDismissed &&

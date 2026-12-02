@@ -5,7 +5,10 @@ import { SubjectDetailView } from "@/components/subjects/subject-detail-view";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Button } from "@/components/ui/button";
-import { getAuthenticatedProfile } from "@/lib/db/profile";
+import {
+  getAuthenticatedUser,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
 import { uuidParamSchema } from "@/lib/db/schemas";
 import { getSubjectDetail } from "@/lib/db/subjects";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
@@ -19,20 +22,11 @@ async function SubjectDetailContent({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const auth = await getAuthenticatedProfile();
-  if (!auth) {
+  const [user, { id }] = await Promise.all([getAuthenticatedUser(), params]);
+  if (!user) {
     redirect("/login");
   }
 
-  if (auth.schemaMissing) {
-    return (
-      <Button render={<Link href="/" />} variant="outline">
-        Back to Dashboard
-      </Button>
-    );
-  }
-
-  const { id } = await params;
   const parsedId = uuidParamSchema.safeParse(id);
   if (!parsedId.success) {
     return (
@@ -48,8 +42,20 @@ async function SubjectDetailContent({
     );
   }
 
-  const supabase = await createSupabaseServerClient();
-  const detail = await getSubjectDetail(supabase, auth.user.id, parsedId.data);
+  let detail = null;
+  try {
+    const supabase = await createSupabaseServerClient();
+    detail = await getSubjectDetail(supabase, user.id, parsedId.data);
+  } catch (error) {
+    if (isMissingDatabaseSchemaError(error)) {
+      return (
+        <Button render={<Link href="/" />} variant="outline">
+          Back to Dashboard
+        </Button>
+      );
+    }
+    throw error;
+  }
 
   if (!detail) {
     return (

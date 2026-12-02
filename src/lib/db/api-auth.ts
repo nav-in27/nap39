@@ -2,6 +2,7 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 import { isSupabaseConfigured } from "./env";
+import { getVerifiedServerUser } from "./fast-auth";
 import { formatZodError } from "./schemas";
 import { createSupabaseServerClient } from "./supabase-server";
 import type { Database } from "./types";
@@ -29,12 +30,9 @@ export async function requireApiUser(): Promise<ApiAuthResult> {
   }
 
   const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
+  const user = await getVerifiedServerUser(supabase);
 
-  if (error || !user) {
+  if (!user) {
     return {
       errorResponse: NextResponse.json(
         { error: "Authentication required." },

@@ -2,7 +2,10 @@ import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { TopicStudyStudio } from "@/components/study/topic-study-studio";
-import { getAuthenticatedProfile } from "@/lib/db/profile";
+import {
+  getAuthenticatedUser,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
 import { getTopicStudyBundle } from "@/lib/db/revisions";
 import { uuidParamSchema } from "@/lib/db/schemas";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
@@ -12,27 +15,26 @@ type PageProps = {
 };
 
 async function StudyTopicContent({ params }: PageProps) {
-  const auth = await getAuthenticatedProfile();
-  if (!auth) {
+  const [user, { topicId }] = await Promise.all([getAuthenticatedUser(), params]);
+  if (!user) {
     redirect("/login");
   }
 
-  if (auth.schemaMissing) {
-    return null;
-  }
-
-  const { topicId } = await params;
   const parsedId = uuidParamSchema.safeParse(topicId);
   if (!parsedId.success) {
     notFound();
   }
 
-  const supabase = await createSupabaseServerClient();
-  const bundle = await getTopicStudyBundle(
-    supabase,
-    auth.user.id,
-    parsedId.data
-  );
+  let bundle = null;
+  try {
+    const supabase = await createSupabaseServerClient();
+    bundle = await getTopicStudyBundle(supabase, user.id, parsedId.data);
+  } catch (error) {
+    if (isMissingDatabaseSchemaError(error)) {
+      return null;
+    }
+    throw error;
+  }
 
   if (!bundle) {
     notFound();

@@ -7,6 +7,7 @@ import {
   updateTopicSchema,
   uuidParamSchema,
 } from "@/lib/db/schemas";
+import { TOPIC_COLUMNS } from "@/lib/db/subjects";
 import type { TopicUpdate } from "@/lib/db/types";
 import { formatUtcDateIso } from "@/lib/scheduler";
 
@@ -75,7 +76,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     .update(updates)
     .eq("id", parsedId.data)
     .eq("user_id", auth.user.id)
-    .select("*")
+    .select(TOPIC_COLUMNS)
     .maybeSingle();
 
   if (error) {
@@ -86,39 +87,35 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   let createdRevisionsCount = 0;
+  let unlockedAchievements: Awaited<
+    ReturnType<typeof evaluateAndUnlockAchievements>
+  >["unlockedAchievements"] = [];
+
   if (parsed.data.status === "done") {
-    try {
-      const revisions = await ensureSpacedRevisionsForTopic(auth.supabase, {
+    const [revOutcome, achOutcome] = await Promise.allSettled([
+      ensureSpacedRevisionsForTopic(auth.supabase, {
         userId: auth.user.id,
         topicId: topic.id,
         completedDate: formatUtcDateIso(new Date()),
-      });
-      createdRevisionsCount = revisions.length;
-    } catch (revError) {
+      }),
+      evaluateAndUnlockAchievements(auth.supabase, auth.user.id),
+    ]);
+
+    if (revOutcome.status === "rejected") {
       return NextResponse.json(
         {
           error:
-            revError instanceof Error
-              ? revError.message
+            revOutcome.reason instanceof Error
+              ? revOutcome.reason.message
               : "Topic saved, but failed to schedule spaced revisions.",
         },
         { status: 500 }
       );
     }
-  }
 
-  let unlockedAchievements: Awaited<
-    ReturnType<typeof evaluateAndUnlockAchievements>
-  >["unlockedAchievements"] = [];
-  if (parsed.data.status === "done") {
-    try {
-      const ach = await evaluateAndUnlockAchievements(
-        auth.supabase,
-        auth.user.id
-      );
-      unlockedAchievements = ach.unlockedAchievements;
-    } catch {
-      // Non-blocking achievement check
+    createdRevisionsCount = revOutcome.value.length;
+    if (achOutcome.status === "fulfilled") {
+      unlockedAchievements = achOutcome.value.unlockedAchievements;
     }
   }
 

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { TOPIC_COLUMNS } from "./subjects";
 import type { Database, PyqPaperRow, TopicRow } from "./types";
 import {
   analyzePyqInsights,
@@ -45,44 +46,52 @@ export async function getSubjectPyqAnalysis(
   supabase: SupabaseClient<Database>,
   userId: string,
   subjectId: string,
-  similarityThreshold = 0.5
+  similarityThreshold = 0.5,
+  preloadedSubject?: { id: string; name: string; exam_date: string | null }
 ): Promise<SubjectPyqAnalysis | null> {
   const clampedThreshold = Math.max(0.1, Math.min(0.99, similarityThreshold));
 
-  const { data: subject, error: subjectError } = await supabase
-    .from("subjects")
-    .select("id, name, exam_date")
-    .eq("id", subjectId)
-    .eq("user_id", userId)
-    .maybeSingle();
+  const [subjectRes, papersRes, questionsRes, topicsRes, rpcRes] =
+    await Promise.all([
+      preloadedSubject
+        ? Promise.resolve({ data: preloadedSubject, error: null })
+        : supabase
+            .from("subjects")
+            .select("id, name, exam_date")
+            .eq("id", subjectId)
+            .eq("user_id", userId)
+            .maybeSingle(),
+      supabase
+        .from("pyq_papers")
+        .select("id, user_id, subject_id, file_path, year, created_at")
+        .eq("user_id", userId)
+        .eq("subject_id", subjectId)
+        .order("year", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("pyq_questions")
+        .select("id, paper_id, subject_id, text, normalized_hash, topic_id, marks, created_at")
+        .eq("subject_id", subjectId)
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("topics")
+        .select(TOPIC_COLUMNS)
+        .eq("user_id", userId)
+        .eq("subject_id", subjectId)
+        .order("created_at", { ascending: true }),
+      supabase.rpc("find_similar_pyq_pairs", {
+        p_subject_id: subjectId,
+        p_threshold: clampedThreshold,
+      }),
+    ]);
 
-  if (subjectError) {
-    throw new Error(`Failed to load subject: ${subjectError.message}`);
+  if (subjectRes.error) {
+    throw new Error(`Failed to load subject: ${subjectRes.error.message}`);
   }
+  const subject = subjectRes.data;
   if (!subject) {
     return null;
   }
-
-  const [papersRes, questionsRes, topicsRes] = await Promise.all([
-    supabase
-      .from("pyq_papers")
-      .select("id, user_id, subject_id, file_path, year, created_at")
-      .eq("user_id", userId)
-      .eq("subject_id", subjectId)
-      .order("year", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("pyq_questions")
-      .select("id, paper_id, subject_id, text, normalized_hash, topic_id, marks, created_at")
-      .eq("subject_id", subjectId)
-      .order("created_at", { ascending: true }),
-    supabase
-      .from("topics")
-      .select("id, unit_id, subject_id, user_id, name, difficulty, importance, confidence, status, estimated_minutes, created_at")
-      .eq("user_id", userId)
-      .eq("subject_id", subjectId)
-      .order("created_at", { ascending: true }),
-  ]);
 
   if (papersRes.error) {
     throw new Error(`Failed to load PYQ papers: ${papersRes.error.message}`);
@@ -131,11 +140,6 @@ export async function getSubjectPyqAnalysis(
   let similarityPairs: SimilarPyqPair[] = [];
 
   if (storedQuestions.length >= 2) {
-    const rpcRes = await supabase.rpc("find_similar_pyq_pairs", {
-      p_subject_id: subjectId,
-      p_threshold: clampedThreshold,
-    });
-
     if (!rpcRes.error && Array.isArray(rpcRes.data)) {
       usedPgTrgmRpc = true;
       similarityPairs = rpcRes.data.map((row) => ({
@@ -150,6 +154,8 @@ export async function getSubjectPyqAnalysis(
         clampedThreshold
       );
     }
+  } else if (!rpcRes.error) {
+    usedPgTrgmRpc = true;
   }
 
   const repeatedGroups = groupDuplicateAndSimilarQuestions({

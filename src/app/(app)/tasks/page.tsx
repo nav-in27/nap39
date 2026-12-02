@@ -2,10 +2,12 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { TasksView } from "@/components/tasks/tasks-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
-import { getAuthenticatedProfile } from "@/lib/db/profile";
 import {
-  listSubjectsWithStats,
-  listUserTopics,
+  getAuthenticatedUser,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
+import {
+  listSubjectsAndTopics,
   type SubjectWithStats,
   type TopicWithSubject,
 } from "@/lib/db/subjects";
@@ -16,24 +18,22 @@ type PageProps = {
 };
 
 async function TasksContent({ searchParams }: PageProps) {
-  const auth = await getAuthenticatedProfile();
-  if (!auth) {
+  const [user, { q }] = await Promise.all([getAuthenticatedUser(), searchParams]);
+  if (!user) {
     redirect("/login");
   }
 
-  const { q } = await searchParams;
   let subjects: SubjectWithStats[] = [];
   let topics: TopicWithSubject[] = [];
   let loadError: string | null = null;
 
-  if (!auth.schemaMissing) {
-    try {
-      const supabase = await createSupabaseServerClient();
-      [subjects, topics] = await Promise.all([
-        listSubjectsWithStats(supabase, auth.user.id),
-        listUserTopics(supabase, auth.user.id),
-      ]);
-    } catch (error) {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const loaded = await listSubjectsAndTopics(supabase, user.id);
+    subjects = loaded.subjects;
+    topics = loaded.topics;
+  } catch (error) {
+    if (!isMissingDatabaseSchemaError(error)) {
       loadError =
         error instanceof Error ? error.message : "Failed to load topics.";
     }

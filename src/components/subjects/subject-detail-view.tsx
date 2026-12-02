@@ -400,7 +400,20 @@ export function SubjectDetailView({
     }
   }
 
-  const unassignedTopics = topics.filter((t) => !t.unit_id);
+  const { topicsByUnitId, unassignedTopics } = useMemo(() => {
+    const grouped = new Map<string, TopicRow[]>();
+    const unassigned: TopicRow[] = [];
+    for (const topic of topics) {
+      if (!topic.unit_id) {
+        unassigned.push(topic);
+        continue;
+      }
+      const list = grouped.get(topic.unit_id);
+      if (list) list.push(topic);
+      else grouped.set(topic.unit_id, [topic]);
+    }
+    return { topicsByUnitId: grouped, unassignedTopics: unassigned };
+  }, [topics]);
 
   function renderTopicRow(topic: TopicRow) {
     const isBusy = busyTopicId === topic.id;
@@ -782,7 +795,7 @@ export function SubjectDetailView({
       ) : (
         <div className="space-y-5">
           {units.map((unit) => {
-            const unitTopics = topics.filter((t) => t.unit_id === unit.id);
+            const unitTopics = topicsByUnitId.get(unit.id) ?? [];
             return (
               <Card
                 key={unit.id}

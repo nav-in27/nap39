@@ -7,24 +7,27 @@ import {
   getUserProgressDashboardData,
   type ProgressDashboardPayload,
 } from "@/lib/db/gamification";
-import { getAuthenticatedProfile } from "@/lib/db/profile";
+import {
+  getAuthenticatedUser,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import { computeLevelFromXp, DAILY_GOAL_MINUTES } from "@/lib/gamification";
 import { formatUtcDateIso } from "@/lib/scheduler";
 
 async function RewardsContent() {
-  const auth = await getAuthenticatedProfile();
-  if (!auth) {
+  const user = await getAuthenticatedUser();
+  if (!user) {
     redirect("/login");
   }
 
   const todayDate = formatUtcDateIso(new Date());
   let progress: ProgressDashboardPayload = {
-    xp: auth.profile.xp,
-    storedStreak: auth.profile.streak,
-    effectiveStreak: auth.profile.streak,
-    lastActiveDate: auth.profile.lastActiveDate,
-    level: computeLevelFromXp(auth.profile.xp),
+    xp: 0,
+    storedStreak: 0,
+    effectiveStreak: 0,
+    lastActiveDate: null,
+    level: computeLevelFromXp(0),
     completedMinutesToday: 0,
     dailyGoalMinutes: DAILY_GOAL_MINUTES,
     dailyChart: [],
@@ -40,15 +43,11 @@ async function RewardsContent() {
   };
   let loadError: string | null = null;
 
-  if (!auth.schemaMissing) {
-    try {
-      const supabase = await createSupabaseServerClient();
-      progress = await getUserProgressDashboardData(
-        supabase,
-        auth.user.id,
-        todayDate
-      );
-    } catch (error) {
+  try {
+    const supabase = await createSupabaseServerClient();
+    progress = await getUserProgressDashboardData(supabase, user.id, todayDate);
+  } catch (error) {
+    if (!isMissingDatabaseSchemaError(error)) {
       loadError =
         error instanceof Error
           ? error.message

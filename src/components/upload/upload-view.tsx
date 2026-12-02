@@ -7,6 +7,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -27,8 +28,13 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useToast } from "@/components/shared/toast-provider";
-import { SyllabusReview } from "@/components/upload/syllabus-review";
 import { createSubjectSchema } from "@/lib/db/schemas";
+
+const SyllabusReview = dynamic(() =>
+  import("@/components/upload/syllabus-review").then(
+    (mod) => mod.SyllabusReview
+  )
+);
 import { createSupabaseBrowserClient } from "@/lib/db/supabase-browser";
 import type { SubjectWithStats } from "@/lib/db/subjects";
 import {

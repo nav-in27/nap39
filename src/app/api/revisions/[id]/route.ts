@@ -31,7 +31,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   const { data: beforeRev } = await auth.supabase
     .from("revisions")
-    .select("id, done, interval_days")
+    .select("id, topic_id, done, interval_days")
     .eq("id", parsedId.data)
     .eq("user_id", auth.user.id)
     .maybeSingle();
@@ -43,13 +43,26 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
-  const { data: revision, error } = await auth.supabase
-    .from("revisions")
-    .update({ done: parsed.data.done })
-    .eq("id", parsedId.data)
-    .eq("user_id", auth.user.id)
-    .select("id, topic_id, user_id, due_date, interval_days, stage, done, created_at")
-    .maybeSingle();
+  const [updateRes, remainingRes] = await Promise.all([
+    auth.supabase
+      .from("revisions")
+      .update({ done: parsed.data.done })
+      .eq("id", parsedId.data)
+      .eq("user_id", auth.user.id)
+      .select("id, topic_id, user_id, due_date, interval_days, stage, done, created_at")
+      .maybeSingle(),
+    parsed.data.done
+      ? auth.supabase
+          .from("revisions")
+          .select("id")
+          .eq("user_id", auth.user.id)
+          .eq("topic_id", beforeRev.topic_id)
+          .eq("done", false)
+          .neq("id", parsedId.data)
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  const { data: revision, error } = updateRes;
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -58,43 +71,41 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "Revision entry not found." }, { status: 404 });
   }
 
+  const shouldPromoteTopic =
+    parsed.data.done && (remainingRes.data ?? []).length === 0;
+  const shouldAwardXp = parsed.data.done && !beforeRev.done;
+
   let topicPromotedToRevised = false;
-  if (parsed.data.done) {
-    const { data: remaining } = await auth.supabase
-      .from("revisions")
-      .select("id")
-      .eq("user_id", auth.user.id)
-      .eq("topic_id", revision.topic_id)
-      .eq("done", false);
-
-    if ((remaining ?? []).length === 0) {
-      const { error: topicUpdateError } = await auth.supabase
-        .from("topics")
-        .update({ status: "revised" })
-        .eq("id", revision.topic_id)
-        .eq("user_id", auth.user.id)
-        .eq("status", "done");
-
-      if (!topicUpdateError) {
-        topicPromotedToRevised = true;
-      }
-    }
-  }
-
-  // Award revision XP & evaluate achievements only on transition from incomplete -> done
   let xpEarned = 0;
   let unlockedAchievements: Awaited<
     ReturnType<typeof awardXpAndCheckAchievements>
   >["unlockedAchievements"] = [];
 
-  if (parsed.data.done && !beforeRev.done) {
-    const xpDelta = calculateRevisionXp(revision.interval_days);
-    const rewardResult = await awardXpAndCheckAchievements(auth.supabase, {
-      userId: auth.user.id,
-      xpDelta,
-    });
-    xpEarned = rewardResult.xpEarned;
-    unlockedAchievements = rewardResult.unlockedAchievements;
+  if (shouldPromoteTopic || shouldAwardXp) {
+    const [topicUpdateRes, rewardResult] = await Promise.all([
+      shouldPromoteTopic
+        ? auth.supabase
+            .from("topics")
+            .update({ status: "revised" })
+            .eq("id", revision.topic_id)
+            .eq("user_id", auth.user.id)
+            .eq("status", "done")
+        : Promise.resolve({ error: { message: "skipped" } as { message: string } | null }),
+      shouldAwardXp
+        ? awardXpAndCheckAchievements(auth.supabase, {
+            userId: auth.user.id,
+            xpDelta: calculateRevisionXp(revision.interval_days),
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (shouldPromoteTopic && !topicUpdateRes.error) {
+      topicPromotedToRevised = true;
+    }
+    if (rewardResult) {
+      xpEarned = rewardResult.xpEarned;
+      unlockedAchievements = rewardResult.unlockedAchievements;
+    }
   }
 
   return NextResponse.json({

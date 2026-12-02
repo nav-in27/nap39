@@ -2,7 +2,10 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { PyqAnalyticsView } from "@/components/analytics/pyq-analytics-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
-import { getAuthenticatedProfile } from "@/lib/db/profile";
+import {
+  getAuthenticatedUser,
+  isMissingDatabaseSchemaError,
+} from "@/lib/db/profile";
 import { getSubjectPyqAnalysis, type SubjectPyqAnalysis } from "@/lib/db/pyq";
 import { uuidParamSchema } from "@/lib/db/schemas";
 import { listSubjectsWithStats, type SubjectWithStats } from "@/lib/db/subjects";
@@ -18,8 +21,8 @@ type PageProps = {
 };
 
 async function AnalyticsContent({ searchParams }: PageProps) {
-  const auth = await getAuthenticatedProfile();
-  if (!auth) {
+  const user = await getAuthenticatedUser();
+  if (!user) {
     redirect("/login");
   }
 
@@ -40,35 +43,41 @@ async function AnalyticsContent({ searchParams }: PageProps) {
   };
   let loadError: string | null = null;
 
-  if (!auth.schemaMissing) {
-    try {
-      const supabase = await createSupabaseServerClient();
-      const [loadedSubjects, usageSummary] = await Promise.all([
-        listSubjectsWithStats(supabase, auth.user.id),
-        getUserLlmUsageSummary(supabase, auth.user.id),
+  try {
+    const supabase = await createSupabaseServerClient();
+    const parsedRequested = requestedSubjectId
+      ? uuidParamSchema.safeParse(requestedSubjectId)
+      : null;
+    const requestedId = parsedRequested?.success ? parsedRequested.data : null;
+
+    const [loadedSubjects, usageSummary, preloadedRequestedAnalysis] =
+      await Promise.all([
+        listSubjectsWithStats(supabase, user.id),
+        getUserLlmUsageSummary(supabase, user.id),
+        requestedId
+          ? getSubjectPyqAnalysis(supabase, user.id, requestedId, 0.5)
+          : Promise.resolve(null),
       ]);
-      subjects = loadedSubjects;
-      llmUsage = usageSummary;
+    subjects = loadedSubjects;
+    llmUsage = usageSummary;
 
-      const parsedRequested = requestedSubjectId
-        ? uuidParamSchema.safeParse(requestedSubjectId)
-        : null;
-
-      const targetSubjectId =
-        parsedRequested?.success &&
-        subjects.some((s) => s.id === parsedRequested.data)
-          ? parsedRequested.data
-          : subjects[0]?.id ?? null;
-
-      if (targetSubjectId) {
-        initialAnalysis = await getSubjectPyqAnalysis(
-          supabase,
-          auth.user.id,
-          targetSubjectId,
-          0.5
-        );
-      }
-    } catch (error) {
+    if (preloadedRequestedAnalysis) {
+      initialAnalysis = preloadedRequestedAnalysis;
+    } else if (subjects[0]) {
+      initialAnalysis = await getSubjectPyqAnalysis(
+        supabase,
+        user.id,
+        subjects[0].id,
+        0.5,
+        {
+          id: subjects[0].id,
+          name: subjects[0].name,
+          exam_date: subjects[0].exam_date,
+        }
+      );
+    }
+  } catch (error) {
+    if (!isMissingDatabaseSchemaError(error)) {
       loadError =
         error instanceof Error
           ? error.message
@@ -78,7 +87,7 @@ async function AnalyticsContent({ searchParams }: PageProps) {
 
   return (
     <PyqAnalyticsView
-      userId={auth.user.id}
+      userId={user.id}
       subjects={subjects}
       initialAnalysis={initialAnalysis}
       initialLlmUsage={llmUsage}
