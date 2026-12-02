@@ -323,3 +323,63 @@ test("callLLM throws LlmExhaustedError when all providers fail", async () => {
     (err: unknown) => err instanceof LlmExhaustedError
   );
 });
+
+test("callLLM rejects truncated finish_reason='length' output and falls back cleanly", async () => {
+  const cache = createMemoryCache();
+  let sawGemini = false;
+
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("api.groq.com")) {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "length",
+              message: { content: '{"topic":"Partial' },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes("generativelanguage.googleapis.com")) {
+      sawGemini = true;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ text: '{"topic":"B-Trees","difficulty":4}' }],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const result = await callLLM(
+    {
+      task: "topic_difficulty",
+      system: "Rate topic difficulty.",
+      user: "B-Trees",
+      schema: sampleSchema,
+      maxTokens: 512,
+    },
+    {
+      fetchImpl: mockFetch,
+      cache,
+      env: makeEnv(),
+      sleep: noSleep,
+    }
+  );
+
+  assert.equal(sawGemini, true);
+  assert.deepEqual(result, { topic: "B-Trees", difficulty: 4 });
+});

@@ -1,6 +1,7 @@
 import mammoth from "mammoth";
 import { extractText } from "unpdf";
 import { normalizeSyllabusText } from "./normalize.ts";
+import { cleanSyllabusLineSpacing } from "./structure.ts";
 
 export const MAX_SYLLABUS_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -126,7 +127,10 @@ export async function extractTextFromBuffer(args: {
       const result = await mammoth.extractRawText({
         buffer: Buffer.from(args.buffer),
       });
-      rawText = result.value;
+      rawText = result.value
+        .split(/\r?\n/)
+        .map((line) => cleanSyllabusLineSpacing(line))
+        .join("\n");
     } catch {
       throw new SyllabusExtractionError(
         "Unable to read this DOCX file. Make sure it is a valid Word (.docx) document.",

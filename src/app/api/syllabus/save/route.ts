@@ -111,7 +111,7 @@ export async function POST(request: Request) {
 
     const cacheStore = createSupabaseLlmCache(process.env);
     await cacheStore.set(
-      `syllabus_extract:${syllabusHash}`,
+      `syllabus_extract_v2:${syllabusHash}`,
       { units: nonEmptyUnits } as unknown as Json
     );
   }

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
   Clock,
   FolderPlus,
   GitMerge,
@@ -20,7 +21,15 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useToast } from "@/components/shared/toast-provider";
-import type { ExtractedTopic, ExtractedUnit } from "@/lib/parsers/merge-syllabus";
+import {
+  analyzeSyllabusCoverage,
+  type SyllabusCoverageReport,
+} from "@/lib/parsers/coverage";
+import {
+  normalizeComparisonKey,
+  type ExtractedTopic,
+  type ExtractedUnit,
+} from "@/lib/parsers/merge-syllabus";
 
 interface SyllabusReviewProps {
   subjectId: string;
@@ -28,6 +37,8 @@ interface SyllabusReviewProps {
   syllabusHash: string;
   reused: boolean;
   initialUnits: ExtractedUnit[];
+  extractedText?: string | null;
+  initialCoverage?: SyllabusCoverageReport | null;
   onSaved?: () => void;
   onDiscard: () => void;
 }
@@ -38,6 +49,8 @@ export function SyllabusReview({
   syllabusHash,
   reused,
   initialUnits,
+  extractedText = null,
+  initialCoverage = null,
   onSaved,
   onDiscard,
 }: SyllabusReviewProps) {
@@ -52,6 +65,13 @@ export function SyllabusReview({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const totalTopics = units.reduce((acc, u) => acc + u.topics.length, 0);
+
+  const liveCoverage = useMemo(() => {
+    if (extractedText) {
+      return analyzeSyllabusCoverage(extractedText, { units });
+    }
+    return initialCoverage;
+  }, [extractedText, units, initialCoverage]);
 
   function topicKey(unitIdx: number, topicIdx: number): string {
     return `${unitIdx}:${topicIdx}`;
@@ -84,6 +104,57 @@ export function SyllabusReview({
   function deleteUnit(unitIdx: number) {
     setUnits((prev) => prev.filter((_, idx) => idx !== unitIdx));
     setSelectedTopicKeys(new Set());
+  }
+
+  function addMissedPhrasesToUnits(
+    entries: { unitName: string; phrase: string }[]
+  ) {
+    if (entries.length === 0) return;
+
+    setUnits((prev) => {
+      const nextUnits = prev.map((u) => ({ ...u, topics: [...u.topics] }));
+
+      for (const entry of entries) {
+        const cleanPhrase = entry.phrase.trim().slice(0, 160);
+        if (!cleanPhrase) continue;
+
+        const targetUnitKey = normalizeComparisonKey(entry.unitName);
+        let unitIndex = nextUnits.findIndex((u) => {
+          const uKey = normalizeComparisonKey(u.name);
+          return (
+            uKey === targetUnitKey ||
+            (targetUnitKey.length >= 6 &&
+              (uKey.includes(targetUnitKey) || targetUnitKey.includes(uKey)))
+          );
+        });
+
+        if (unitIndex === -1) {
+          nextUnits.push({
+            name: entry.unitName.trim().slice(0, 120) || "General Topics",
+            topics: [],
+          });
+          unitIndex = nextUnits.length - 1;
+        }
+
+        const unit = nextUnits[unitIndex]!;
+        const phraseKey = normalizeComparisonKey(cleanPhrase);
+        const alreadyExists = unit.topics.some(
+          (t) => normalizeComparisonKey(t.name) === phraseKey
+        );
+
+        if (!alreadyExists) {
+          unit.topics.push({
+            name: cleanPhrase,
+            subtopics: [],
+            difficulty: 3,
+            importance: 3,
+            estimated_minutes: 30,
+          });
+        }
+      }
+
+      return nextUnits;
+    });
   }
 
   function addTopic(unitIdx: number) {
@@ -299,13 +370,20 @@ export function SyllabusReview({
                 dot
               />
               <StatusBadge label={subjectName} tone="amber" />
+              {liveCoverage && (
+                <StatusBadge
+                  label={`Extracted ${totalTopics} topics, ${liveCoverage.coveragePercent}% of syllabus text covered`}
+                  tone={liveCoverage.coveragePercent >= 90 ? "sage" : "amber"}
+                />
+              )}
             </div>
             <h2 className="text-lg font-bold">
               Review, Edit &amp; Confirm Extracted Topics
             </h2>
             <p className="text-xs text-muted-foreground">
-              Rename units or topics, merge duplicates, adjust difficulty (1–5)
-              and study minutes, then confirm to save into {subjectName}.
+              {liveCoverage
+                ? `Extracted ${totalTopics} topics across ${units.length} unit${units.length === 1 ? "" : "s"} (${liveCoverage.coveredPhrases}/${liveCoverage.totalPhrases} key syllabus terms covered, ${liveCoverage.coveragePercent}%). Rename, merge, or add any remaining terms before saving to ${subjectName}.`
+                : `Rename units or topics, merge duplicates, adjust difficulty (1–5) and study minutes, then confirm to save into ${subjectName}.`}
             </p>
           </div>
 
@@ -354,6 +432,85 @@ export function SyllabusReview({
           >
             <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{saveError}</span>
+          </div>
+        )}
+
+        {liveCoverage && liveCoverage.uncoveredLines.length > 0 && (
+          <div className="space-y-3 rounded-2xl border border-amber-700/25 bg-tone-amber/35 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="flex items-center gap-1.5 font-bold text-tone-amber-foreground">
+                  <CheckCircle2 className="size-3.5 shrink-0" />
+                  Still Uncovered Syllabus Lines ({liveCoverage.uncoveredLines.length})
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Click any uncovered phrase below to add it manually in one click.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const entries = liveCoverage.uncoveredLines.flatMap((line) =>
+                    line.missingPhrases.map((phrase) => ({
+                      unitName: line.unitName,
+                      phrase,
+                    }))
+                  );
+                  addMissedPhrasesToUnits(entries);
+                  showToast({
+                    variant: "success",
+                    title: "Missed topics added",
+                    description: `Added ${entries.length} uncovered phrase(s) for review.`,
+                  });
+                }}
+                className="h-8 rounded-xl bg-card text-xs font-semibold"
+              >
+                <Plus className="size-3.5" />
+                Add All Missed ({liveCoverage.uncoveredItems.length})
+              </Button>
+            </div>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {liveCoverage.uncoveredLines.map((line) => (
+                <div
+                  key={`${line.unitName}-${line.lineNumber}`}
+                  className="space-y-1.5 rounded-xl border border-border/80 bg-card p-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-muted-foreground uppercase">
+                      {line.unitName} · Line {line.lineNumber}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug text-foreground/85">
+                    {line.sourceLine}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {line.missingPhrases.map((phrase) => (
+                      <button
+                        key={`${line.lineNumber}-${phrase}`}
+                        type="button"
+                        onClick={() => {
+                          addMissedPhrasesToUnits([
+                            { unitName: line.unitName, phrase },
+                          ]);
+                          showToast({
+                            variant: "success",
+                            title: "Topic added",
+                            description: `Added "${phrase}" under ${line.unitName}.`,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface-warm/70 px-2 py-1 text-[11px] font-medium transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                      >
+                        <Plus className="size-3 shrink-0" />
+                        <span>{phrase}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

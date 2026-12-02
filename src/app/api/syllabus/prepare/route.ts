@@ -3,9 +3,11 @@ import { z } from "zod";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
 import { createSupabaseLlmCache } from "@/lib/llm/cache";
 import {
+  analyzeSyllabusCoverage,
   computeSyllabusHash,
   extractTextFromBuffer,
   MAX_SYLLABUS_FILE_BYTES,
+  parseSyllabusStructure,
   splitSyllabusIntoChunks,
   SyllabusExtractionError,
   syllabusExtractionSchema,
@@ -22,6 +24,7 @@ const prepareSyllabusSchema = z.object({
     .int()
     .positive("File cannot be empty.")
     .max(MAX_SYLLABUS_FILE_BYTES, "File exceeds the 10 MB limit."),
+  forceReextract: z.boolean().optional(),
 });
 
 async function findUserSubjectExtractionByHash(args: {
@@ -107,7 +110,8 @@ export async function POST(request: Request) {
   const parsed = await parseJsonBody(request, prepareSyllabusSchema);
   if (parsed.errorResponse) return parsed.errorResponse;
 
-  const { subjectId, storagePath, fileName, mimeType } = parsed.data;
+  const { subjectId, storagePath, fileName, mimeType, forceReextract } =
+    parsed.data;
 
   if (!storagePath.startsWith(`${auth.user.id}/`) || storagePath.includes("..")) {
     return NextResponse.json(
@@ -151,48 +155,74 @@ export async function POST(request: Request) {
     });
 
     const hash = computeSyllabusHash(text);
+    const structure = parseSyllabusStructure(text);
 
-    // 1. Check user's already-extracted subjects with identical normalized syllabus hash
-    const existingFromUser = await findUserSubjectExtractionByHash({
-      supabase: auth.supabase,
-      userId: auth.user.id,
-      syllabusHash: hash,
-    });
-
-    if (existingFromUser) {
-      return NextResponse.json({
-        reused: true,
-        reuseSource: "subject",
-        hash,
-        subjectName: subject.name,
-        units: existingFromUser.units,
-        chunks: [],
-        chunkCount: 0,
-        textLength: text.length,
+    if (!forceReextract) {
+      // 1. Reuse existing user subject only when saved topics achieve >= 90% coverage
+      const existingFromUser = await findUserSubjectExtractionByHash({
+        supabase: auth.supabase,
+        userId: auth.user.id,
+        syllabusHash: hash,
       });
-    }
 
-    // 2. Check server-side llm_cache for identical normalized syllabus hash
-    const cacheStore = createSupabaseLlmCache(process.env);
-    const cachedRaw = await cacheStore.get(`syllabus_extract:${hash}`);
-    if (cachedRaw) {
-      const validatedCached = syllabusExtractionSchema.safeParse(cachedRaw);
-      if (validatedCached.success && validatedCached.data.units.length > 0) {
-        return NextResponse.json({
-          reused: true,
-          reuseSource: "cache",
-          hash,
-          subjectName: subject.name,
-          units: validatedCached.data.units,
-          chunks: [],
-          chunkCount: 0,
-          textLength: text.length,
-        });
+      if (existingFromUser) {
+        const existingCoverage = analyzeSyllabusCoverage(
+          text,
+          existingFromUser
+        );
+        if (existingCoverage.coveragePercent >= 90) {
+          return NextResponse.json({
+            reused: true,
+            reuseSource: "subject",
+            hash,
+            subjectName: subject.name,
+            units: existingFromUser.units,
+            chunks: [],
+            chunkCount: 0,
+            textLength: text.length,
+            extractedText: text,
+            coverage: existingCoverage,
+          });
+        }
+      }
+
+      // 2. Check versioned server-side llm_cache for high-coverage extraction
+      const cacheStore = createSupabaseLlmCache(process.env);
+      const cachedRaw = await cacheStore.get(`syllabus_extract_v2:${hash}`);
+      if (cachedRaw) {
+        const validatedCached = syllabusExtractionSchema.safeParse(cachedRaw);
+        if (
+          validatedCached.success &&
+          validatedCached.data.units.length > 0
+        ) {
+          const cachedCoverage = analyzeSyllabusCoverage(
+            text,
+            validatedCached.data
+          );
+          if (cachedCoverage.coveragePercent >= 90) {
+            return NextResponse.json({
+              reused: true,
+              reuseSource: "cache",
+              hash,
+              subjectName: subject.name,
+              units: validatedCached.data.units,
+              chunks: [],
+              chunkCount: 0,
+              textLength: text.length,
+              extractedText: text,
+              coverage: cachedCoverage,
+            });
+          }
+        }
       }
     }
 
-    // 3. Split into ~3000-char chunks along unit/heading boundaries
-    const chunks = splitSyllabusIntoChunks(text, 3000);
+    // 3. Split along unit/module/chapter boundaries (~2500 chars with ~200 char overlap)
+    const chunks = splitSyllabusIntoChunks(text, 2500, 200);
+    console.info(
+      `[syllabus:prepare] file="${fileName}" chars=${text.length} sections=${structure.sections.length} candidatePhrases=${structure.candidatePhrases.length} chunks=${chunks.length}`
+    );
+
     return NextResponse.json({
       reused: false,
       hash,
@@ -201,6 +231,8 @@ export async function POST(request: Request) {
       chunks,
       chunkCount: chunks.length,
       textLength: text.length,
+      extractedText: text,
+      candidateCount: structure.candidatePhrases.length,
     });
   } catch (error) {
     if (error instanceof SyllabusExtractionError) {

@@ -32,6 +32,11 @@ import { createSubjectSchema } from "@/lib/db/schemas";
 import { createSupabaseBrowserClient } from "@/lib/db/supabase-browser";
 import type { SubjectWithStats } from "@/lib/db/subjects";
 import {
+  analyzeSyllabusCoverage,
+  buildMissedSyllabusChunkText,
+  type SyllabusCoverageReport,
+} from "@/lib/parsers/coverage";
+import {
   mergeSyllabusChunks,
   type ExtractedUnit,
   type SyllabusExtraction,
@@ -41,6 +46,7 @@ import type { UploadData } from "@/lib/mock";
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"];
 const PENDING_REVIEW_STORAGE_KEY = "mot_pending_syllabus_review_v1";
+const MAX_RECOVERY_PASSES = 2;
 
 type PreparedReview = {
   subjectId: string;
@@ -48,6 +54,8 @@ type PreparedReview = {
   syllabusHash: string;
   reused: boolean;
   units: ExtractedUnit[];
+  extractedText?: string | null;
+  coverage?: SyllabusCoverageReport | null;
 };
 
 let cachedRawDraft: string | null = null;
@@ -119,6 +127,7 @@ export function UploadView({
     subjectId: string;
     subjectName: string;
     hash: string;
+    extractedText?: string;
     chunks: string[];
     completed: SyllabusExtraction[];
     nextIndex: number;
@@ -225,6 +234,7 @@ export function UploadView({
     subjectId: string;
     subjectName: string;
     hash: string;
+    extractedText?: string;
     chunks: string[];
     completed: SyllabusExtraction[];
     nextIndex: number;
@@ -232,7 +242,7 @@ export function UploadView({
     const collected = [...state.completed];
 
     for (let i = state.nextIndex; i < state.chunks.length; i++) {
-      const pct = Math.round(35 + ((i + 1) / state.chunks.length) * 58);
+      const pct = Math.round(35 + ((i + 1) / state.chunks.length) * 45);
       setProgress({
         stage: "extracting",
         label: `Extracting syllabus topics (chunk ${i + 1} of ${state.chunks.length})...`,
@@ -247,6 +257,7 @@ export function UploadView({
           chunkText: state.chunks[i],
           chunkIndex: i,
           totalChunks: state.chunks.length,
+          mode: "chunk",
         }),
       });
 
@@ -272,11 +283,86 @@ export function UploadView({
 
     setProgress({
       stage: "merging",
-      label: "Merging units and deduplicating topics...",
-      percent: 96,
+      label: "Merging units and checking syllabus coverage...",
+      percent: 84,
     });
 
-    const merged = mergeSyllabusChunks(collected);
+    let merged = mergeSyllabusChunks(collected);
+    let coverage: SyllabusCoverageReport | null = state.extractedText
+      ? analyzeSyllabusCoverage(state.extractedText, merged)
+      : null;
+
+    if (state.extractedText && coverage) {
+      for (
+        let pass = 0;
+        pass < MAX_RECOVERY_PASSES &&
+        coverage.uncoveredLines.length > 0 &&
+        coverage.coveragePercent < 100;
+        pass++
+      ) {
+        const missedText = buildMissedSyllabusChunkText(
+          coverage.uncoveredLines,
+          2500
+        );
+        if (!missedText) break;
+
+        const missingPhrases = coverage.uncoveredItems
+          .slice(0, 60)
+          .map((item) => item.phrase);
+
+        setProgress({
+          stage: "extracting",
+          label: `Second pass recovery (${pass + 1}/${MAX_RECOVERY_PASSES}): checking ${missingPhrases.length} missed phrase(s)...`,
+          percent: Math.min(96, 88 + pass * 4),
+        });
+
+        const recoveryRes = await fetch("/api/syllabus/extract-chunk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subjectName: state.subjectName,
+            chunkText: missedText,
+            chunkIndex: pass,
+            totalChunks: MAX_RECOVERY_PASSES,
+            mode: "missed",
+            missingPhrases,
+          }),
+        });
+
+        const recoveryPayload = (await recoveryRes.json().catch(() => null)) as {
+          units?: ExtractedUnit[];
+          error?: string;
+        } | null;
+
+        if (!recoveryRes.ok || !recoveryPayload?.units) {
+          throw new Error(
+            recoveryPayload?.error ??
+              `Recovery pass ${pass + 1} failed. Please retry extraction.`
+          );
+        }
+
+        const nextMerged = mergeSyllabusChunks([
+          merged,
+          { units: recoveryPayload.units },
+        ]);
+        const nextCoverage = analyzeSyllabusCoverage(
+          state.extractedText,
+          nextMerged
+        );
+
+        const improved =
+          nextCoverage.coveredPhrases > coverage.coveredPhrases ||
+          nextCoverage.extractedTopicCount > coverage.extractedTopicCount;
+
+        merged = nextMerged;
+        coverage = nextCoverage;
+
+        if (!improved) {
+          break;
+        }
+      }
+    }
+
     setPendingChunks(null);
     setProgress(null);
     updatePendingReview({
@@ -285,12 +371,17 @@ export function UploadView({
       syllabusHash: state.hash,
       reused: false,
       units: merged.units,
+      extractedText: state.extractedText ?? null,
+      coverage,
     });
 
+    const totalTopics = merged.units.reduce((acc, u) => acc + u.topics.length, 0);
     showToast({
       variant: "success",
       title: "Extraction complete",
-      description: `Found ${merged.units.length} unit(s). Review and confirm before saving.`,
+      description: coverage
+        ? `Extracted ${totalTopics} topics across ${merged.units.length} unit(s) (${coverage.coveragePercent}% coverage).`
+        : `Found ${merged.units.length} unit(s) and ${totalTopics} topics. Review before saving.`,
     });
   }
 
@@ -374,6 +465,8 @@ export function UploadView({
         subjectName?: string;
         units?: ExtractedUnit[];
         chunks?: string[];
+        extractedText?: string;
+        coverage?: SyllabusCoverageReport | null;
         error?: string;
       } | null;
 
@@ -391,6 +484,8 @@ export function UploadView({
           syllabusHash: prepPayload.hash,
           reused: true,
           units: prepPayload.units,
+          extractedText: prepPayload.extractedText ?? null,
+          coverage: prepPayload.coverage ?? null,
         });
         showToast({
           variant: "success",
@@ -410,6 +505,7 @@ export function UploadView({
         subjectId: selectedSubjectId,
         subjectName,
         hash: prepPayload.hash,
+        extractedText: prepPayload.extractedText,
         chunks,
         completed: [],
         nextIndex: 0,
@@ -514,6 +610,8 @@ export function UploadView({
             syllabusHash={activeReview.syllabusHash}
             reused={activeReview.reused}
             initialUnits={activeReview.units}
+            extractedText={activeReview.extractedText ?? null}
+            initialCoverage={activeReview.coverage ?? null}
             onSaved={() => updatePendingReview(null)}
             onDiscard={() => updatePendingReview(null)}
           />

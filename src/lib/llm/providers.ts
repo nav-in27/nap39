@@ -15,6 +15,7 @@ const openAiCompatibleResponseSchema = z.object({
   choices: z
     .array(
       z.object({
+        finish_reason: z.string().nullable().optional(),
         message: z.object({
           content: z.string().nullable().optional(),
         }),
@@ -27,6 +28,7 @@ const geminiResponseSchema = z.object({
   candidates: z
     .array(
       z.object({
+        finishReason: z.string().nullable().optional(),
         content: z.object({
           parts: z
             .array(
@@ -114,7 +116,14 @@ async function invokeOpenAiCompatible(args: {
     throw new Error("Provider returned an unexpected OpenAI-format payload.");
   }
 
-  const content = parsed.data.choices[0]?.message.content;
+  const choice = parsed.data.choices[0];
+  if (choice?.finish_reason === "length") {
+    throw new Error(
+      `Provider output was truncated at max_tokens (${args.maxTokens}).`
+    );
+  }
+
+  const content = choice?.message.content;
   if (!content || !content.trim()) {
     throw new Error("Provider returned empty message content.");
   }
@@ -171,7 +180,14 @@ async function invokeGemini(args: {
     throw new Error("Gemini returned an unexpected response payload.");
   }
 
-  const text = parsed.data.candidates[0]?.content.parts
+  const candidate = parsed.data.candidates[0];
+  if (candidate?.finishReason === "MAX_TOKENS") {
+    throw new Error(
+      `Gemini output was truncated at max_tokens (${args.maxTokens}).`
+    );
+  }
+
+  const text = candidate?.content.parts
     .map((part) => part.text ?? "")
     .join("")
     .trim();

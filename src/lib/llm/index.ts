@@ -54,7 +54,7 @@ async function callSingleProviderWithRetries<TSchema extends z.ZodType>(args: {
 }): Promise<z.infer<TSchema>> {
   let retriesRemaining = MAX_RETRIES_PER_PROVIDER;
   let retryAttemptIndex = 0;
-  let hasRetriedValidation = false;
+  let validationRetries = 0;
   let currentUserPrompt = args.user;
 
   while (true) {
@@ -81,8 +81,8 @@ async function callSingleProviderWithRetries<TSchema extends z.ZodType>(args: {
             ? parseError.message
             : "Malformed JSON output";
 
-        if (!hasRetriedValidation && retriesRemaining > 0) {
-          hasRetriedValidation = true;
+        if (validationRetries < MAX_RETRIES_PER_PROVIDER && retriesRemaining > 0) {
+          validationRetries += 1;
           retriesRemaining -= 1;
           currentUserPrompt = `${args.user}\n\nPrevious output was invalid JSON (${parseMsg}). Respond ONLY with valid JSON.`;
           continue;
@@ -96,8 +96,8 @@ async function callSingleProviderWithRetries<TSchema extends z.ZodType>(args: {
           .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
           .join("; ");
 
-        if (!hasRetriedValidation && retriesRemaining > 0) {
-          hasRetriedValidation = true;
+        if (validationRetries < MAX_RETRIES_PER_PROVIDER && retriesRemaining > 0) {
+          validationRetries += 1;
           retriesRemaining -= 1;
           currentUserPrompt = `${args.user}\n\nPrevious JSON failed schema validation (${zodMsg}). Fix these errors and return ONLY valid JSON.`;
           continue;
