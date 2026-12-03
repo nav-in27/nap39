@@ -134,8 +134,12 @@ const resolveRequestUser = cache(async (): Promise<User | null> => {
     return null;
   }
 
-  const supabase = await createSupabaseServerClient();
-  return getVerifiedServerUser(supabase);
+  try {
+    const supabase = await createSupabaseServerClient();
+    return await getVerifiedServerUser(supabase);
+  } catch {
+    return null;
+  }
 });
 
 const resolveRequestProfile = cache(

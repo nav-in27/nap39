@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import {
   LazyMotion,
@@ -23,22 +23,55 @@ export function MotionProvider({ children }: { children: ReactNode }) {
   );
 }
 
+function PathnameNotifier({
+  onNavigate,
+}: {
+  onNavigate: (pathname: string) => void;
+}) {
+  const pathname = usePathname();
+  const prevPathnameRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      prevPathnameRef.current !== null &&
+      prevPathnameRef.current !== pathname
+    ) {
+      onNavigate(pathname);
+    }
+    prevPathnameRef.current = pathname;
+  }, [pathname, onNavigate]);
+
+  return null;
+}
+
 /**
  * Lightweight transform + opacity route entrance transition (< 220ms).
+ * Isolates `usePathname()` in a leaf so SSR never wraps or duplicates `{children}` inside a Suspense fallback.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
   const reducedMotion = useReducedMotion();
+  const [routeKey, setRouteKey] = useState("initial");
 
   return (
-    <m.div
-      key={pathname}
-      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reducedMotion ? 0.12 : 0.2, ease: EASE_OUT }}
-    >
-      {children}
-    </m.div>
+    <>
+      <Suspense fallback={null}>
+        <PathnameNotifier onNavigate={setRouteKey} />
+      </Suspense>
+      <m.div
+        key={routeKey}
+        initial={
+          routeKey === "initial"
+            ? false
+            : reducedMotion
+              ? { opacity: 0 }
+              : { opacity: 0, y: 6 }
+        }
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: reducedMotion ? 0.12 : 0.2, ease: EASE_OUT }}
+      >
+        {children}
+      </m.div>
+    </>
   );
 }
 

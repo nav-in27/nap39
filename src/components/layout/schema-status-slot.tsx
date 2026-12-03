@@ -6,7 +6,12 @@ import { getAuthenticatedProfile } from "@/lib/db/profile";
  * Displays a dismissable setup alert when Supabase Auth succeeds but database tables are missing.
  */
 export async function SchemaStatusSlot() {
-  const authContext = await getAuthenticatedProfile();
+  let authContext = null;
+  try {
+    authContext = await getAuthenticatedProfile();
+  } catch {
+    return null;
+  }
   if (!authContext?.schemaMissing) {
     return null;
   }

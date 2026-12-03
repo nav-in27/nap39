@@ -43,6 +43,7 @@ async function SubjectDetailContent({
   }
 
   let detail = null;
+  let loadError: string | null = null;
   try {
     const supabase = await createSupabaseServerClient();
     detail = await getSubjectDetail(supabase, user.id, parsedId.data);
@@ -54,7 +55,19 @@ async function SubjectDetailContent({
         </Button>
       );
     }
-    throw error;
+    loadError =
+      error instanceof Error ? error.message : "Failed to load subject details.";
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-4">
+        <EmptyState title="Unable to load subject" description={loadError} />
+        <Button render={<Link href="/subjects" />} variant="outline">
+          Back to Subjects
+        </Button>
+      </div>
+    );
   }
 
   if (!detail) {

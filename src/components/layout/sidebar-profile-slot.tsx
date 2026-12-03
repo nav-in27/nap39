@@ -30,7 +30,12 @@ export function SidebarProfileFallback() {
  * Streams the authenticated student profile card without blocking route children.
  */
 export async function SidebarProfileSlot() {
-  const authContext = await getAuthenticatedProfile();
+  let authContext = null;
+  try {
+    authContext = await getAuthenticatedProfile();
+  } catch {
+    authContext = null;
+  }
 
   return (
     <SidebarProfileCard

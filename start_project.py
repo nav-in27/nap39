@@ -309,6 +309,10 @@ def main() -> int:
         ]
         mode_label = "production"
     else:
+        dev_cache_dir = PROJECT_ROOT / ".next" / "dev"
+        if dev_cache_dir.exists():
+            # Prevent stale Turbopack chunk hashes from triggering HMR reload loops.
+            shutil.rmtree(dev_cache_dir, ignore_errors=True)
         server_cmd = [
             npm_exe,
             "run",

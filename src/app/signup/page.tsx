@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth/auth-form";
 import { appShellData } from "@/lib/mock";
+
+export const metadata: Metadata = {
+  title: "Sign Up — MOT",
+  description:
+    "Create your MOT study account to organize syllabi, PYQ trends, and daily study schedules.",
+};
 
 export default function SignupPage() {
   return (

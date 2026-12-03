@@ -13,7 +13,38 @@ type PageProps = {
 
 async function SharedPlanContent({ params }: PageProps) {
   const { token } = await params;
-  const plan = await getPublicSharedStudyPlan(token);
+  let plan;
+  try {
+    plan = await getPublicSharedStudyPlan(token);
+  } catch (error) {
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-16">
+        <Card className="rounded-2xl border border-destructive/25 bg-card py-10 ring-0">
+          <CardContent className="space-y-4 text-center">
+            <ShieldAlert className="mx-auto size-9 text-destructive" />
+            <div className="space-y-1">
+              <h1 className="text-xl font-bold">
+                Unable to load shared study plan
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                {error instanceof Error
+                  ? error.message
+                  : "A temporary connection issue prevented loading this snapshot."}
+              </p>
+            </div>
+            <Button
+              render={<Link href="/login" />}
+              variant="outline"
+              size="sm"
+              className="rounded-xl"
+            >
+              Open MOT Study Manager
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
 
   if (plan.status === "unconfigured") {
     return (

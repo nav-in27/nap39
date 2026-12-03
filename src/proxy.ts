@@ -16,6 +16,17 @@ function isPublicPath(pathname: string): boolean {
   );
 }
 
+function redirectPreservingCookies(
+  targetUrl: URL,
+  sourceResponse: NextResponse
+): NextResponse {
+  const redirectResponse = NextResponse.redirect(targetUrl);
+  sourceResponse.cookies.getAll().forEach((cookie) => {
+    redirectResponse.cookies.set(cookie);
+  });
+  return redirectResponse;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
@@ -82,14 +93,14 @@ export async function proxy(request: NextRequest) {
     if (nextPath && nextPath !== "/") {
       loginUrl.searchParams.set("next", nextPath);
     }
-    return NextResponse.redirect(loginUrl);
+    return redirectPreservingCookies(loginUrl, response);
   }
 
   if (user && AUTH_ROUTES.has(pathname)) {
     const homeUrl = request.nextUrl.clone();
     homeUrl.pathname = "/";
     homeUrl.search = "";
-    return NextResponse.redirect(homeUrl);
+    return redirectPreservingCookies(homeUrl, response);
   }
 
   return response;

@@ -196,3 +196,129 @@
     display: none;
   }
 }
+
+.auth-vintage-shell {
+  font-family: "American Typewriter", "Bookman Old Style", "Constantia", Georgia, "Times New Roman", serif;
+}
+
+.auth-vintage-heading {
+  font-family: "American Typewriter", "Rockwell", "Bookman Old Style", Georgia, "Times New Roman", serif;
+}
+
+.auth-parchment-card {
+  position: relative;
+  border-radius: 7px;
+  color: #1e160f;
+  background-color: #dec398;
+  background-image:
+    radial-gradient(ellipse 84% 58% at 24% 22%, rgba(250, 238, 214, 0.72), transparent 66%),
+    radial-gradient(ellipse 74% 64% at 76% 70%, rgba(244, 226, 193, 0.56), transparent 64%),
+    radial-gradient(ellipse 56% 42% at 14% 90%, rgba(154, 106, 56, 0.34), transparent 72%),
+    radial-gradient(ellipse 62% 46% at 88% 12%, rgba(140, 94, 48, 0.3), transparent 70%),
+    radial-gradient(circle at 50% 50%, rgba(235, 214, 178, 0.88) 0%, rgba(214, 181, 134, 0.94) 72%, rgba(178, 136, 86, 0.98) 100%);
+  border: 1px solid rgba(92, 59, 28, 0.55);
+  box-shadow:
+    inset 0 0 36px rgba(102, 63, 27, 0.36),
+    inset 0 0 11px rgba(58, 34, 13, 0.4),
+    inset 0 1px 0 rgba(255, 245, 225, 0.45),
+    0 30px 68px -12px rgba(7, 5, 3, 0.82),
+    0 12px 28px -8px rgba(14, 9, 5, 0.58);
+}
+
+.auth-parchment-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0.16;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='0.9'/%3E%3C/svg%3E");
+}
+
+.auth-parchment-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background-image:
+    radial-gradient(circle at 1% 2%, rgba(84, 50, 20, 0.42), transparent 14%),
+    radial-gradient(circle at 99% 3%, rgba(84, 50, 20, 0.38), transparent 15%),
+    radial-gradient(circle at 2% 98%, rgba(76, 44, 17, 0.44), transparent 16%),
+    radial-gradient(circle at 98% 97%, rgba(84, 50, 20, 0.4), transparent 15%),
+    linear-gradient(180deg, rgba(112, 72, 34, 0.16) 0%, transparent 10%, transparent 90%, rgba(92, 56, 24, 0.2) 100%),
+    linear-gradient(90deg, rgba(112, 72, 34, 0.18) 0%, transparent 8%, transparent 92%, rgba(92, 56, 24, 0.22) 100%);
+}
+
+.auth-vintage-input {
+  border: 1px solid rgba(64, 46, 29, 0.56);
+  background-color: rgba(239, 222, 192, 0.32);
+  color: #1c140e;
+  box-shadow: inset 0 1px 2px rgba(80, 52, 26, 0.08);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.auth-vintage-input::placeholder {
+  color: rgba(58, 42, 27, 0.78);
+}
+
+.auth-vintage-input:hover {
+  border-color: rgba(46, 32, 19, 0.78);
+  background-color: rgba(244, 230, 203, 0.42);
+}
+
+.auth-vintage-input:focus-visible {
+  outline: none;
+  border-color: #2c2015;
+  background-color: rgba(247, 235, 211, 0.55);
+  box-shadow: 0 0 0 3px rgba(74, 50, 27, 0.18);
+}
+
+.auth-ink-button {
+  background-color: #27221d;
+  background-image:
+    radial-gradient(ellipse 65% 90% at 25% 20%, rgba(255, 245, 226, 0.06), transparent 65%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0.16) 100%);
+  color: #efe2c8;
+  border: 1px solid #1b1612;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 242, 218, 0.14),
+    0 2px 6px rgba(32, 21, 11, 0.3);
+  transition: transform 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.auth-ink-button:hover:not(:disabled) {
+  background-color: #1d1915;
+  transform: translateY(-0.5px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 242, 218, 0.16),
+    0 4px 10px rgba(32, 21, 11, 0.36);
+}
+
+.auth-ink-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.auth-social-button {
+  border: 1px solid rgba(64, 46, 29, 0.56);
+  background-color: rgba(239, 222, 192, 0.22);
+  color: #1f1710;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.auth-social-button:hover:not(:disabled) {
+  background-color: rgba(64, 46, 29, 0.11);
+  border-color: rgba(44, 30, 18, 0.8);
+  transform: translateY(-0.5px);
+}
+
+.auth-social-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-ink-button,
+  .auth-social-button {
+    transition: none;
+    transform: none;
+  }
+}

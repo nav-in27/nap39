@@ -423,9 +423,7 @@ export function AppShell({
 
         <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-6 pb-24 sm:px-6 lg:pb-10">
           {bannerSlot}
-          <Suspense fallback={children}>
-            <PageTransition>{children}</PageTransition>
-          </Suspense>
+          <PageTransition>{children}</PageTransition>
         </main>
       </div>
 

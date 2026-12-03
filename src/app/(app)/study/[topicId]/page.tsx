@@ -1,7 +1,10 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { TopicStudyStudio } from "@/components/study/topic-study-studio";
+import { Button } from "@/components/ui/button";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
@@ -26,6 +29,7 @@ async function StudyTopicContent({ params }: PageProps) {
   }
 
   let bundle = null;
+  let loadError: string | null = null;
   try {
     const supabase = await createSupabaseServerClient();
     bundle = await getTopicStudyBundle(supabase, user.id, parsedId.data);
@@ -33,7 +37,22 @@ async function StudyTopicContent({ params }: PageProps) {
     if (isMissingDatabaseSchemaError(error)) {
       return null;
     }
-    throw error;
+    loadError =
+      error instanceof Error ? error.message : "Failed to load study topic.";
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-4">
+        <EmptyState
+          title="Unable to load study topic"
+          description={loadError}
+        />
+        <Button render={<Link href="/subjects" />} variant="outline">
+          Back to Subjects
+        </Button>
+      </div>
+    );
   }
 
   if (!bundle) {
