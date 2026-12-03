@@ -35,6 +35,7 @@ import {
   StaggerItem,
 } from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
+import { SWR_KEYS, useInvalidateStudyCaches } from "@/lib/swr/use-study-data";
 import type { StudySessionWithDetails } from "@/lib/db/schedule";
 import type { SubjectWithStats, TopicWithSubject } from "@/lib/db/subjects";
 import type { TopicStatus } from "@/lib/db/types";
@@ -87,6 +88,7 @@ export function DashboardView({
 }: DashboardViewProps) {
   const router = useRouter();
   const { showToast } = useToast();
+  const invalidateStudyCaches = useInvalidateStudyCaches();
 
   const [activeTab, setActiveTab] = useState<TopicFilterTab>("pending");
   const [topics, setTopics] = useState<TopicWithSubject[]>(initialTopics);
@@ -310,6 +312,13 @@ export function DashboardView({
   async function toggleTopicDone(topic: TopicWithSubject) {
     const isDone = topic.status === "done" || topic.status === "revised";
     const nextStatus: TopicStatus = isDone ? "pending" : "done";
+    const previousStatus = topic.status;
+
+    setTopics((prev) =>
+      prev.map((item) =>
+        item.id === topic.id ? { ...item, status: nextStatus } : item
+      )
+    );
     setBusyTopicId(topic.id);
 
     try {
@@ -345,8 +354,14 @@ export function DashboardView({
         description: revNote,
       });
       notifyUnlockedAchievements(showToast, payload.unlockedAchievements);
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects, SWR_KEYS.sessions]);
       router.refresh();
     } catch (error) {
+      setTopics((prev) =>
+        prev.map((item) =>
+          item.id === topic.id ? { ...item, status: previousStatus } : item
+        )
+      );
       showToast({
         variant: "error",
         title: "Update Failed",
@@ -359,6 +374,9 @@ export function DashboardView({
   }
 
   async function handleCompleteRevision(rev: RevisionWithTopicContext) {
+    const previousDue = dueRevisions;
+    const previousTopics = topics;
+    setDueRevisions((prev) => prev.filter((item) => item.id !== rev.id));
     setBusyRevisionId(rev.id);
     try {
       const res = await fetch(`/api/revisions/${rev.id}`, {
@@ -377,7 +395,6 @@ export function DashboardView({
         throw new Error(payload?.error ?? "Could not complete revision.");
       }
 
-      setDueRevisions((prev) => prev.filter((item) => item.id !== rev.id));
       if (payload?.topicPromotedToRevised) {
         setTopics((prev) =>
           prev.map((t) =>
@@ -397,6 +414,8 @@ export function DashboardView({
       notifyUnlockedAchievements(showToast, payload?.unlockedAchievements);
       router.refresh();
     } catch (error) {
+      setDueRevisions(previousDue);
+      setTopics(previousTopics);
       showToast({
         variant: "error",
         title: "Revision update failed",

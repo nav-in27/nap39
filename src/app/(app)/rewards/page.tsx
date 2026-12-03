@@ -1,13 +1,14 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { RewardsView } from "@/components/rewards/rewards-view";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { RewardsSkeleton } from "@/components/shared/page-skeleton";
 import {
   buildUserAchievementStatuses,
-  getUserProgressDashboardData,
   type ProgressDashboardPayload,
 } from "@/lib/db/gamification";
+import { getCachedProgressDashboardData } from "@/lib/db/cached-reads";
 import {
+  getAuthenticatedProfile,
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
 } from "@/lib/db/profile";
@@ -45,7 +46,18 @@ async function RewardsContent() {
 
   try {
     const supabase = await createSupabaseServerClient();
-    progress = await getUserProgressDashboardData(supabase, user.id, todayDate);
+    const [authProfile, loadedProgress] = await Promise.all([
+      getAuthenticatedProfile(),
+      getCachedProgressDashboardData(supabase, user.id, todayDate),
+    ]);
+    progress = loadedProgress;
+    if (authProfile && loadedProgress.xp === 0 && authProfile.profile.xp > 0) {
+      progress = await getCachedProgressDashboardData(supabase, user.id, todayDate, {
+        xp: authProfile.profile.xp,
+        streak: authProfile.profile.streak,
+        lastActiveDate: authProfile.profile.lastActiveDate,
+      });
+    }
   } catch (error) {
     if (!isMissingDatabaseSchemaError(error)) {
       loadError =
@@ -60,7 +72,7 @@ async function RewardsContent() {
 
 export default function RewardsPage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<RewardsSkeleton />}>
       <RewardsContent />
     </Suspense>
   );

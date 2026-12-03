@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { getPublicSharedStudyPlan } from "@/lib/db/gamification";
+import { getCachedPublicSharedPlan } from "@/lib/db/cached-reads";
 
 type PageProps = {
   params: Promise<{ token: string }>;
@@ -15,7 +15,7 @@ async function SharedPlanContent({ params }: PageProps) {
   const { token } = await params;
   let plan;
   try {
-    plan = await getPublicSharedStudyPlan(token);
+    plan = await getCachedPublicSharedPlan(token);
   } catch (error) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-16">

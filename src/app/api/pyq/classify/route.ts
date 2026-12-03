@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags, subjectTag } from "@/lib/db/cache-tags";
 import {
   classifyPyqQuestionsBatch,
   PYQ_CLASSIFY_BATCH_SIZE,
@@ -99,22 +100,33 @@ export async function POST(request: Request) {
     );
   }
 
-  // Persist classified topic assignments cleanly in Postgres
+  // Persist classified topic assignments cleanly in Postgres (batched parallel)
   const assignedItems = assignments.filter((a) => a.topicId !== null);
-  for (const item of assignedItems) {
-    const { error: updateError } = await auth.supabase
-      .from("pyq_questions")
-      .update({ topic_id: item.topicId })
-      .eq("id", item.questionId)
-      .eq("subject_id", subjectId);
+  if (assignedItems.length > 0) {
+    const updateResults = await Promise.all(
+      assignedItems.map((item) =>
+        auth.supabase
+          .from("pyq_questions")
+          .update({ topic_id: item.topicId })
+          .eq("id", item.questionId)
+          .eq("subject_id", subjectId)
+      )
+    );
 
-    if (updateError) {
+    const failed = updateResults.find((r) => r.error);
+    if (failed?.error) {
       return NextResponse.json(
-        { error: `Failed to save topic classification: ${updateError.message}` },
+        { error: `Failed to save topic classification: ${failed.error.message}` },
         { status: 500 }
       );
     }
   }
+
+  invalidateUserDataTags(
+    auth.user.id,
+    ["pyq", "history", "llm-usage"],
+    [subjectTag(subjectId)]
+  );
 
   return NextResponse.json({
     ok: true,

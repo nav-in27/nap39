@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags, subjectTag } from "@/lib/db/cache-tags";
+import { getCachedSubjectDetail } from "@/lib/db/cached-reads";
 import {
   formatZodError,
   updateSubjectSchema,
   uuidParamSchema,
 } from "@/lib/db/schemas";
-import { getSubjectDetail, SUBJECT_COLUMNS } from "@/lib/db/subjects";
+import { SUBJECT_COLUMNS } from "@/lib/db/subjects";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -25,7 +27,7 @@ export async function GET(_request: Request, context: RouteContext) {
   }
 
   try {
-    const detail = await getSubjectDetail(
+    const detail = await getCachedSubjectDetail(
       auth.supabase,
       auth.user.id,
       parsedId.data
@@ -82,6 +84,12 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "Subject not found." }, { status: 404 });
   }
 
+  invalidateUserDataTags(
+    auth.user.id,
+    ["subjects", "topics", "dashboard", "schedule", "rewards", "history", "pyq"],
+    [subjectTag(parsedId.data)]
+  );
+
   return NextResponse.json({ subject });
 }
 
@@ -112,6 +120,12 @@ export async function DELETE(_request: Request, context: RouteContext) {
   if (!data) {
     return NextResponse.json({ error: "Subject not found." }, { status: 404 });
   }
+
+  invalidateUserDataTags(
+    auth.user.id,
+    ["subjects", "topics", "sessions", "dashboard", "schedule", "rewards", "history", "pyq"],
+    [subjectTag(parsedId.data)]
+  );
 
   return NextResponse.json({ ok: true, id: data.id });
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags } from "@/lib/db/cache-tags";
 import { ensureUserProfile } from "@/lib/db/profile";
 import { ensureProfileSchema } from "@/lib/db/schemas";
 
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
       auth.user,
       parsed.data.name
     );
+    invalidateUserDataTags(auth.user.id, ["profile", "dashboard", "rewards"]);
     return NextResponse.json({ profile });
   } catch (error) {
     const message =

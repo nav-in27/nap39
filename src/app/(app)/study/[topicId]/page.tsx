@@ -2,14 +2,14 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { EmptyState } from "@/components/shared/empty-state";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { StudyTopicSkeleton } from "@/components/shared/page-skeleton";
 import { TopicStudyStudio } from "@/components/study/topic-study-studio";
 import { Button } from "@/components/ui/button";
+import { getCachedTopicStudyBundle } from "@/lib/db/cached-reads";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
 } from "@/lib/db/profile";
-import { getTopicStudyBundle } from "@/lib/db/revisions";
 import { uuidParamSchema } from "@/lib/db/schemas";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 
@@ -32,7 +32,7 @@ async function StudyTopicContent({ params }: PageProps) {
   let loadError: string | null = null;
   try {
     const supabase = await createSupabaseServerClient();
-    bundle = await getTopicStudyBundle(supabase, user.id, parsedId.data);
+    bundle = await getCachedTopicStudyBundle(supabase, user.id, parsedId.data);
   } catch (error) {
     if (isMissingDatabaseSchemaError(error)) {
       return null;
@@ -64,7 +64,7 @@ async function StudyTopicContent({ params }: PageProps) {
 
 export default function StudyTopicPage({ params }: PageProps) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<StudyTopicSkeleton />}>
       <StudyTopicContent params={params} />
     </Suspense>
   );

@@ -1,14 +1,14 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { ScheduleSkeleton } from "@/components/shared/page-skeleton";
 import { ScheduleView } from "@/components/schedule/schedule-view";
+import {
+  getCachedSubjectsAndTopics,
+  getCachedUserStudySessions,
+} from "@/lib/db/cached-reads";
 import { getAuthenticatedProfile, getAuthenticatedUser } from "@/lib/db/profile";
+import { type StudySessionWithDetails } from "@/lib/db/schedule";
 import {
-  buildDetailedStudySessions,
-  type StudySessionWithDetails,
-} from "@/lib/db/schedule";
-import {
-  listSubjectsAndTopics,
   type SubjectWithStats,
   type TopicWithSubject,
 } from "@/lib/db/subjects";
@@ -30,15 +30,10 @@ async function ScheduleContent() {
 
   try {
     const supabase = await createSupabaseServerClient();
-    const [authProfile, loaded, sessionsRes] = await Promise.all([
+    const [authProfile, loaded, loadedSessions] = await Promise.all([
       getAuthenticatedProfile(),
-      listSubjectsAndTopics(supabase, user.id),
-      supabase
-        .from("study_sessions")
-        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
-        .eq("user_id", user.id)
-        .order("planned_date", { ascending: true })
-        .order("created_at", { ascending: true }),
+      getCachedSubjectsAndTopics(supabase, user.id),
+      getCachedUserStudySessions(supabase, user.id),
     ]);
 
     if (authProfile) {
@@ -47,19 +42,9 @@ async function ScheduleContent() {
     }
 
     if (!authProfile?.schemaMissing) {
-      if (sessionsRes.error) {
-        throw new Error(
-          `Failed to load study sessions: ${sessionsRes.error.message}`
-        );
-      }
-
       subjects = loaded.subjects;
       topics = loaded.topics;
-      sessions = buildDetailedStudySessions(
-        sessionsRes.data ?? [],
-        topics,
-        subjects
-      );
+      sessions = loadedSessions;
     }
   } catch (error) {
     loadError =
@@ -85,7 +70,7 @@ async function ScheduleContent() {
 
 export default function SchedulePage() {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<ScheduleSkeleton />}>
       <ScheduleContent />
     </Suspense>
   );

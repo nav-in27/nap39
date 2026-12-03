@@ -5,6 +5,7 @@ import {
   SidebarProfileFallback,
   SidebarProfileSlot,
 } from "@/components/layout/sidebar-profile-slot";
+import { SwrProvider } from "@/components/shared/swr-provider";
 import { appShellData } from "@/lib/mock";
 
 export default function AppLayout({
@@ -13,20 +14,22 @@ export default function AppLayout({
   children: ReactNode;
 }>) {
   return (
-    <AppShell
-      data={appShellData}
-      profileSlot={
-        <Suspense fallback={<SidebarProfileFallback />}>
-          <SidebarProfileSlot />
-        </Suspense>
-      }
-      bannerSlot={
-        <Suspense fallback={null}>
-          <SchemaStatusSlot />
-        </Suspense>
-      }
-    >
-      {children}
-    </AppShell>
+    <SwrProvider>
+      <AppShell
+        data={appShellData}
+        profileSlot={
+          <Suspense fallback={<SidebarProfileFallback />}>
+            <SidebarProfileSlot />
+          </Suspense>
+        }
+        bannerSlot={
+          <Suspense fallback={null}>
+            <SchemaStatusSlot />
+          </Suspense>
+        }
+      >
+        {children}
+      </AppShell>
+    </SwrProvider>
   );
 }

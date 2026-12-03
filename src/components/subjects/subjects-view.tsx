@@ -25,8 +25,13 @@ import {
   StaggerItem,
 } from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
-import { createSubjectSchema } from "@/lib/db/schemas";
+import { validateCreateSubjectClient } from "@/lib/db/client-validators";
 import type { SubjectWithStats } from "@/lib/db/subjects";
+import {
+  SWR_KEYS,
+  useInvalidateStudyCaches,
+  useSubjectsCache,
+} from "@/lib/swr/use-study-data";
 
 interface SubjectsViewProps {
   initialSubjects: SubjectWithStats[];
@@ -71,13 +76,16 @@ export function SubjectsView({
 }: SubjectsViewProps) {
   const router = useRouter();
   const { showToast } = useToast();
+  const invalidateStudyCaches = useInvalidateStudyCaches();
+  const { subjects: cachedSubjects, mutateSubjects } =
+    useSubjectsCache(initialSubjects);
 
-  const [subjects, setSubjects] = useState<SubjectWithStats[]>(initialSubjects);
   const [search, setSearch] = useState("");
   const [name, setName] = useState("");
   const [examDate, setExamDate] = useState("");
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const subjects = cachedSubjects;
 
   const filteredSubjects = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -87,17 +95,38 @@ export function SubjectsView({
 
   async function handleCreateSubject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = createSubjectSchema.safeParse({
+    const parsed = validateCreateSubjectClient({
       name,
       examDate: examDate || null,
     });
 
     if (!parsed.success) {
-      const msg = parsed.error.issues.map((i) => i.message).join(" ");
-      showToast({ variant: "error", title: "Invalid Subject", description: msg });
+      showToast({
+        variant: "error",
+        title: "Invalid Subject",
+        description: parsed.errorMessage,
+      });
       return;
     }
 
+    const tempId = `optimistic-${crypto.randomUUID()}`;
+    const optimisticSubject: SubjectWithStats = {
+      id: tempId,
+      user_id: "optimistic",
+      name: parsed.data.name,
+      exam_date: parsed.data.examDate,
+      syllabus_hash: null,
+      status: "active",
+      created_at: new Date().toISOString(),
+      totalTopics: 0,
+      completedTopics: 0,
+      totalEstimatedMinutes: 0,
+    };
+
+    const prevList = subjects;
+    void mutateSubjects({ subjects: [optimisticSubject, ...prevList] }, false);
+    setName("");
+    setExamDate("");
     setCreating(true);
     try {
       const res = await fetch("/api/subjects", {
@@ -123,9 +152,13 @@ export function SubjectsView({
         completedTopics: 0,
         totalEstimatedMinutes: 0,
       };
-      setSubjects((prev) => [created, ...prev]);
-      setName("");
-      setExamDate("");
+      void mutateSubjects(
+        {
+          subjects: [created, ...prevList],
+        },
+        false
+      );
+      invalidateStudyCaches([SWR_KEYS.subjects]);
       showToast({
         variant: "success",
         title: "Subject created",
@@ -133,6 +166,9 @@ export function SubjectsView({
       });
       router.refresh();
     } catch (error) {
+      void mutateSubjects({ subjects: prevList }, false);
+      setName(parsed.data.name);
+      setExamDate(parsed.data.examDate ?? "");
       showToast({
         variant: "error",
         title: "Create Failed",
@@ -145,6 +181,11 @@ export function SubjectsView({
   }
 
   async function handleDeleteSubject(subject: SubjectWithStats) {
+    const prevList = subjects;
+    void mutateSubjects(
+      { subjects: prevList.filter((item) => item.id !== subject.id) },
+      false
+    );
     setDeletingId(subject.id);
     try {
       const res = await fetch(`/api/subjects/${subject.id}`, {
@@ -157,7 +198,7 @@ export function SubjectsView({
         throw new Error(payload?.error ?? "Could not delete subject.");
       }
 
-      setSubjects((prev) => prev.filter((item) => item.id !== subject.id));
+      invalidateStudyCaches([SWR_KEYS.subjects, SWR_KEYS.topics, SWR_KEYS.sessions]);
       showToast({
         variant: "success",
         title: "Subject deleted",
@@ -165,6 +206,7 @@ export function SubjectsView({
       });
       router.refresh();
     } catch (error) {
+      void mutateSubjects({ subjects: prevList }, false);
       showToast({
         variant: "error",
         title: "Delete Failed",

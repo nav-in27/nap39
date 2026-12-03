@@ -2,25 +2,24 @@
 
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import {
-  LazyMotion,
-  MotionConfig,
-  domAnimation,
-  m,
-  useReducedMotion,
-} from "framer-motion";
 import { cn } from "cn";
 
-const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setReduced(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  return reduced;
+}
 
 export function MotionProvider({ children }: { children: ReactNode }) {
-  return (
-    <MotionConfig reducedMotion="user">
-      <LazyMotion features={domAnimation} strict>
-        {children}
-      </LazyMotion>
-    </MotionConfig>
-  );
+  return <>{children}</>;
 }
 
 function PathnameNotifier({
@@ -45,11 +44,10 @@ function PathnameNotifier({
 }
 
 /**
- * Lightweight transform + opacity route entrance transition (< 220ms).
- * Isolates `usePathname()` in a leaf so SSR never wraps or duplicates `{children}` inside a Suspense fallback.
+ * Lightweight GPU-only route entrance transition (< 180ms).
+ * Keeps initial SSR mount unblocked so LCP paints immediately with zero layout shift.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
-  const reducedMotion = useReducedMotion();
   const [routeKey, setRouteKey] = useState("initial");
 
   return (
@@ -57,26 +55,18 @@ export function PageTransition({ children }: { children: ReactNode }) {
       <Suspense fallback={null}>
         <PathnameNotifier onNavigate={setRouteKey} />
       </Suspense>
-      <m.div
+      <div
         key={routeKey}
-        initial={
-          routeKey === "initial"
-            ? false
-            : reducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, y: 6 }
-        }
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: reducedMotion ? 0.12 : 0.2, ease: EASE_OUT }}
+        className={routeKey === "initial" ? undefined : "nap39-page-enter"}
       >
         {children}
-      </m.div>
+      </div>
     </>
   );
 }
 
 /**
- * Staggered list/grid wrapper using only transform & opacity cleanly under 300ms.
+ * Grid wrapper keeping exact layout geometry with zero JS animation overhead.
  */
 export function StaggerGrid({
   children,
@@ -85,26 +75,7 @@ export function StaggerGrid({
   children: ReactNode;
   className?: string;
 }) {
-  const reducedMotion = useReducedMotion();
-
-  return (
-    <m.div
-      initial="hidden"
-      animate="visible"
-      variants={{
-        hidden: {},
-        visible: {
-          transition: {
-            staggerChildren: reducedMotion ? 0 : 0.03,
-            delayChildren: 0,
-          },
-        },
-      }}
-      className={className}
-    >
-      {children}
-    </m.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export function StaggerItem({
@@ -114,27 +85,11 @@ export function StaggerItem({
   children: ReactNode;
   className?: string;
 }) {
-  const reducedMotion = useReducedMotion();
-
-  return (
-    <m.div
-      variants={{
-        hidden: reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 },
-        visible: {
-          opacity: 1,
-          y: 0,
-          transition: { duration: reducedMotion ? 0.14 : 0.22, ease: EASE_OUT },
-        },
-      }}
-      className={className}
-    >
-      {children}
-    </m.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 /**
- * GPU-only horizontal progress fill animated cleanly via `scaleX` (zero layout shifts).
+ * GPU-only horizontal progress fill animated cleanly via CSS `scaleX` (zero layout shifts).
  */
 export function AnimatedProgressBar({
   percent,
@@ -145,7 +100,6 @@ export function AnimatedProgressBar({
   trackClassName?: string;
   barClassName?: string;
 }) {
-  const reducedMotion = useReducedMotion();
   const clamped = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
   const ratio = clamped / 100;
 
@@ -156,19 +110,19 @@ export function AnimatedProgressBar({
         trackClassName
       )}
     >
-      <m.div
-        initial={reducedMotion ? { scaleX: ratio } : { scaleX: 0 }}
-        animate={{ scaleX: ratio }}
-        transition={{ duration: reducedMotion ? 0 : 0.26, ease: EASE_OUT }}
-        style={{ transformOrigin: "left" }}
-        className={cn("h-full w-full rounded-full bg-primary", barClassName)}
+      <div
+        style={{ transform: `scaleX(${ratio})`, transformOrigin: "left" }}
+        className={cn(
+          "h-full w-full rounded-full bg-primary transition-transform duration-300 ease-out motion-reduce:transition-none",
+          barClassName
+        )}
       />
     </div>
   );
 }
 
 /**
- * Smooth 240ms numeric count-up for XP and streak counters (`tabular-nums`, SSR-safe).
+ * Smooth numeric count-up for XP and streak counters (`tabular-nums`, SSR-safe).
  */
 export function AnimatedNumber({
   value,
@@ -179,7 +133,7 @@ export function AnimatedNumber({
   format?: (n: number) => string;
   className?: string;
 }) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = usePrefersReducedMotion();
   const target = Number.isFinite(value) ? Math.round(value) : 0;
   const [displayValue, setDisplayValue] = useState(target);
   const currentRef = useRef(target);
@@ -199,7 +153,7 @@ export function AnimatedNumber({
     }
 
     let rafId = 0;
-    const duration = 260;
+    const duration = 220;
     const start = performance.now();
 
     const step = (now: number) => {

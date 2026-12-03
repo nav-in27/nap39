@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags, subjectTag } from "@/lib/db/cache-tags";
 import { getSubjectPyqAnalysis } from "@/lib/db/pyq";
 
 const applyImportanceSchema = z.object({
@@ -33,28 +34,44 @@ export async function POST(request: Request) {
       (item) => item.suggestedImportance !== item.currentImportance
     );
 
-    for (const item of toUpdate) {
-      const { error: updateError } = await auth.supabase
-        .from("topics")
-        .update({ importance: item.suggestedImportance })
-        .eq("id", item.topicId)
-        .eq("user_id", auth.user.id)
-        .eq("subject_id", subjectId);
+    if (toUpdate.length > 0) {
+      const updateResults = await Promise.all(
+        toUpdate.map((item) =>
+          auth.supabase
+            .from("topics")
+            .update({ importance: item.suggestedImportance })
+            .eq("id", item.topicId)
+            .eq("user_id", auth.user.id)
+            .eq("subject_id", subjectId)
+            .then(({ error }) => ({ item, error }))
+        )
+      );
 
-      if (updateError) {
+      const failed = updateResults.find((r) => r.error);
+      if (failed?.error) {
         return NextResponse.json(
-          { error: `Failed to update topic "${item.topicName}": ${updateError.message}` },
+          {
+            error: `Failed to update topic "${failed.item.topicName}": ${failed.error.message}`,
+          },
           { status: 500 }
         );
       }
+
+      invalidateUserDataTags(
+        auth.user.id,
+        ["pyq", "topics", "subjects", "dashboard", "schedule", "rewards"],
+        [subjectTag(subjectId)]
+      );
     }
 
-    const updatedAnalysis = await getSubjectPyqAnalysis(
-      auth.supabase,
-      auth.user.id,
-      subjectId,
-      threshold
-    );
+    const updatedAnalysis = {
+      ...analysis,
+      topicFrequencies: analysis.topicFrequencies.map((item) => ({
+        ...item,
+        currentImportance: item.suggestedImportance,
+        currentPriorityScore: item.projectedPriorityScore,
+      })),
+    };
 
     return NextResponse.json({
       ok: true,

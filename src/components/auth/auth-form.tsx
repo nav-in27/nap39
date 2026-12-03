@@ -14,12 +14,19 @@ import {
   Mail,
   User,
 } from "lucide-react";
-import { z } from "zod";
 import { cn } from "cn";
 import { useToast } from "@/components/shared/toast-provider";
+import {
+  formatAuthActionError,
+  isEmailNotConfirmedError,
+  sanitizeNextPath,
+} from "@/lib/db/auth-helpers";
+import {
+  validateLoginFormClient,
+  validateResetEmailClient,
+  validateSignupFormClient,
+} from "@/lib/db/client-validators";
 import { isSupabaseConfigured } from "@/lib/db/env";
-import { loginFormSchema, signupFormSchema } from "@/lib/db/schemas";
-import { createSupabaseBrowserClient } from "@/lib/db/supabase-browser";
 import {
   AppleMonochromeGlyph,
   CompassRoseDivider,
@@ -39,10 +46,7 @@ interface AuthFormProps {
 
 type OAuthProvider = "google" | "apple" | "azure";
 
-const REMEMBER_EMAIL_STORAGE_KEY = "mot_remembered_email";
-const resetEmailSchema = z
-  .email("Please enter a valid email address.")
-  .trim();
+const REMEMBER_EMAIL_STORAGE_KEY = "nap39_remembered_email";
 
 const OAUTH_LABELS: Record<OAuthProvider, string> = {
   google: "Google",
@@ -88,17 +92,18 @@ function safeDecodeQueryParam(value: string | null): string | null {
   }
 }
 
-function sanitizeNext(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
-    return "/";
-  }
-  return raw;
-}
-
 function getSafeNextFromBrowser(): string {
   if (typeof window === "undefined") return "/";
   const params = new URLSearchParams(window.location.search);
-  return sanitizeNext(params.get("next"));
+  return sanitizeNextPath(params.get("next"));
+}
+
+function formatCallbackUrlError(rawError: string | null): string | null {
+  if (!rawError) return null;
+  if (rawError === "missing_code") {
+    return "The verification link is missing or incomplete. Try logging in or requesting a new confirmation email.";
+  }
+  return formatAuthActionError(rawError);
 }
 
 function AuthUrlNotices({
@@ -110,7 +115,9 @@ function AuthUrlNotices({
 }) {
   const searchParams = new URLSearchParams(locationSearch);
   const setupMissing = searchParams.get("setup") === "missing";
-  const urlError = safeDecodeQueryParam(searchParams.get("error"));
+  const urlError = formatCallbackUrlError(
+    safeDecodeQueryParam(searchParams.get("error"))
+  );
 
   return (
     <>
@@ -176,6 +183,10 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
   const [confirmationSentTo, setConfirmationSentTo] = useState<string | null>(
     null
   );
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState<
+    string | null
+  >(null);
+  const [resendingConfirmation, setResendingConfirmation] = useState(false);
   const [resetSentTo, setResetSentTo] = useState<string | null>(null);
 
   const email = emailOverride ?? (isSignup ? "" : rememberedEmail);
@@ -230,9 +241,9 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
       return;
     }
 
-    const parsed = resetEmailSchema.safeParse(email);
+    const parsed = validateResetEmailClient(email);
     if (!parsed.success) {
-      const msg = parsed.error.issues.map((i) => i.message).join(" ");
+      const msg = parsed.errorMessage;
       setErrorMessage(msg);
       showToast({
         variant: "error",
@@ -244,17 +255,21 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
 
     setSubmitting(true);
     try {
+      const { createSupabaseBrowserClient } = await import(
+        "@/lib/db/supabase-browser"
+      );
       const supabase = createSupabaseBrowserClient();
       const { error } = await supabase.auth.resetPasswordForEmail(parsed.data, {
         redirectTo: `${window.location.origin}/auth/callback?next=/`,
       });
 
       if (error) {
-        setErrorMessage(error.message);
+        const msg = formatAuthActionError(error.message, error.code);
+        setErrorMessage(msg);
         showToast({
           variant: "error",
           title: "Reset Failed",
-          description: error.message,
+          description: msg,
         });
         return;
       }
@@ -281,6 +296,76 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
     }
   }
 
+  async function handleResendConfirmation(targetEmail: string) {
+    if (!supabaseReady || resendingConfirmation) return;
+    setResendingConfirmation(true);
+    setErrorMessage(null);
+
+    try {
+      const nextPath = getSafeNextFromBrowser();
+      const { createSupabaseBrowserClient } = await import(
+        "@/lib/db/supabase-browser"
+      );
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: targetEmail.trim().toLowerCase(),
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
+        },
+      });
+
+      if (error) {
+        const msg = formatAuthActionError(error.message, error.code);
+        setErrorMessage(msg);
+        showToast({
+          variant: "error",
+          title: "Could Not Resend Email",
+          description: msg,
+        });
+        return;
+      }
+
+      setConfirmationSentTo(targetEmail);
+      showToast({
+        variant: "success",
+        title: "Verification email resent",
+        description: `Check ${targetEmail} for your confirmation link.`,
+      });
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Failed to resend verification email.";
+      setErrorMessage(msg);
+    } finally {
+      setResendingConfirmation(false);
+    }
+  }
+
+  async function completeSignedInNavigation(params: {
+    nextPath: string;
+    title: string;
+    description: string;
+    rememberEmail?: string;
+    preferredName?: string;
+    skipProfileEnsure?: boolean;
+  }) {
+    if (params.rememberEmail) {
+      persistRememberedEmail(params.rememberEmail);
+    }
+    if (!params.skipProfileEnsure) {
+      await ensureProfile(params.preferredName);
+    }
+    showToast({
+      variant: "success",
+      title: params.title,
+      description: params.description,
+    });
+    router.push(params.nextPath);
+    router.refresh();
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     if (resetMode && !isSignup) {
       await handlePasswordResetSubmit(event);
@@ -290,6 +375,7 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
     event.preventDefault();
     setErrorMessage(null);
     setConfirmationSentTo(null);
+    setPendingConfirmationEmail(null);
 
     if (!supabaseReady) {
       showConfigMissingError();
@@ -299,9 +385,9 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
     const nextPath = getSafeNextFromBrowser();
 
     if (isSignup) {
-      const parsed = signupFormSchema.safeParse({ name, email, password });
+      const parsed = validateSignupFormClient({ name, email, password });
       if (!parsed.success) {
-        const msg = parsed.error.issues.map((i) => i.message).join(" ");
+        const msg = parsed.errorMessage;
         setErrorMessage(msg);
         showToast({
           variant: "error",
@@ -311,45 +397,80 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
         return;
       }
 
+      const normalizedEmail = parsed.data.email.trim().toLowerCase();
       setSubmitting(true);
       try {
-        const supabase = createSupabaseBrowserClient();
-        const { data, error } = await supabase.auth.signUp({
-          email: parsed.data.email,
-          password: parsed.data.password,
-          options: {
-            data: { full_name: parsed.data.name },
-            emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
-          },
+        const res = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: parsed.data.name,
+            email: normalizedEmail,
+            password: parsed.data.password,
+            next: nextPath,
+          }),
         });
 
-        if (error) {
-          setErrorMessage(error.message);
+        const payload = (await res.json().catch(() => null)) as {
+          error?: string;
+          requiresEmailConfirmation?: boolean;
+          signedIn?: boolean;
+        } | null;
+
+        if (!res.ok) {
+          const msg = payload?.error ?? "Failed to sign up.";
+          setErrorMessage(msg);
           showToast({
             variant: "error",
             title: "Sign Up Failed",
-            description: error.message,
+            description: msg,
           });
           return;
         }
 
-        if (data.session) {
-          await ensureProfile(parsed.data.name);
+        if (payload?.requiresEmailConfirmation) {
+          setConfirmationSentTo(normalizedEmail);
+          setPendingConfirmationEmail(normalizedEmail);
           showToast({
             variant: "success",
-            title: "Account created",
-            description: `Welcome to ${brandName}!`,
+            title: "Verification email sent",
+            description: `Check ${normalizedEmail} to confirm your account.`,
           });
-          router.push(nextPath);
-          router.refresh();
           return;
         }
 
-        setConfirmationSentTo(parsed.data.email);
-        showToast({
-          variant: "success",
-          title: "Verification email sent",
-          description: `Check ${parsed.data.email} to confirm your account.`,
+        if (!payload?.signedIn) {
+          const { createSupabaseBrowserClient } = await import(
+            "@/lib/db/supabase-browser"
+          );
+          const supabase = createSupabaseBrowserClient();
+          const { error: signInError } = await supabase.auth.signInWithPassword(
+            {
+              email: normalizedEmail,
+              password: parsed.data.password,
+            }
+          );
+          if (signInError) {
+            const msg = formatAuthActionError(
+              signInError.message,
+              signInError.code
+            );
+            setErrorMessage(msg);
+            showToast({
+              variant: "error",
+              title: "Sign In Failed",
+              description: msg,
+            });
+            return;
+          }
+        }
+
+        await completeSignedInNavigation({
+          nextPath,
+          title: "Account created",
+          description: `Welcome to ${brandName}!`,
+          preferredName: parsed.data.name,
+          skipProfileEnsure: Boolean(payload?.signedIn),
         });
       } catch (error) {
         const msg =
@@ -366,9 +487,9 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
       return;
     }
 
-    const parsed = loginFormSchema.safeParse({ email, password });
+    const parsed = validateLoginFormClient({ email, password });
     if (!parsed.success) {
-      const msg = parsed.error.issues.map((i) => i.message).join(" ");
+      const msg = parsed.errorMessage;
       setErrorMessage(msg);
       showToast({
         variant: "error",
@@ -378,33 +499,96 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
       return;
     }
 
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
     setSubmitting(true);
     try {
+      const { createSupabaseBrowserClient } = await import(
+        "@/lib/db/supabase-browser"
+      );
       const supabase = createSupabaseBrowserClient();
       const { error } = await supabase.auth.signInWithPassword({
-        email: parsed.data.email,
+        email: normalizedEmail,
         password: parsed.data.password,
       });
 
       if (error) {
-        setErrorMessage(error.message);
+        if (isEmailNotConfirmedError(error)) {
+          const confirmRes = await fetch("/api/auth/confirm-pending", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: normalizedEmail,
+              password: parsed.data.password,
+            }),
+          });
+
+          const confirmPayload = (await confirmRes.json().catch(() => null)) as {
+            confirmed?: boolean;
+            signedIn?: boolean;
+            error?: string;
+          } | null;
+
+          if (confirmRes.ok && confirmPayload?.confirmed) {
+            if (!confirmPayload.signedIn) {
+              const { error: retryError } =
+                await supabase.auth.signInWithPassword({
+                  email: normalizedEmail,
+                  password: parsed.data.password,
+                });
+              if (retryError) {
+                const msg = formatAuthActionError(
+                  retryError.message,
+                  retryError.code
+                );
+                setErrorMessage(msg);
+                showToast({
+                  variant: "error",
+                  title: "Sign In Failed",
+                  description: msg,
+                });
+                return;
+              }
+            }
+
+            await completeSignedInNavigation({
+              nextPath,
+              title: "Signed in",
+              description: `${brandName} study workspace is ready.`,
+              rememberEmail: normalizedEmail,
+              skipProfileEnsure: Boolean(confirmPayload.signedIn),
+            });
+            return;
+          }
+
+          const msg =
+            confirmPayload?.error ??
+            formatAuthActionError(error.message, error.code);
+          setPendingConfirmationEmail(normalizedEmail);
+          setErrorMessage(msg);
+          showToast({
+            variant: "error",
+            title: "Email Not Confirmed",
+            description: msg,
+          });
+          return;
+        }
+
+        const msg = formatAuthActionError(error.message, error.code);
+        setErrorMessage(msg);
         showToast({
           variant: "error",
           title: "Sign In Failed",
-          description: error.message,
+          description: msg,
         });
         return;
       }
 
-      persistRememberedEmail(parsed.data.email);
-      await ensureProfile();
-      showToast({
-        variant: "success",
+      await completeSignedInNavigation({
+        nextPath,
         title: "Signed in",
         description: `${brandName} study workspace is ready.`,
+        rememberEmail: normalizedEmail,
       });
-      router.push(nextPath);
-      router.refresh();
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Failed to sign in.";
       setErrorMessage(msg);
@@ -430,6 +614,9 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
     setOauthProvider(provider);
 
     try {
+      const { createSupabaseBrowserClient } = await import(
+        "@/lib/db/supabase-browser"
+      );
       const supabase = createSupabaseBrowserClient();
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
@@ -482,6 +669,7 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
           alt="Warm sunlit study desk with typewriter, books, compass, and brass lantern"
           fill
           priority
+          quality={78}
           sizes="100vw"
           className="object-cover object-[36%_center] md:object-[42%_center] lg:object-center"
         />
@@ -537,6 +725,20 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
                     Verification link sent to{" "}
                     <strong>{confirmationSentTo}</strong>.
                   </p>
+                  {pendingConfirmationEmail && (
+                    <button
+                      type="button"
+                      disabled={resendingConfirmation}
+                      onClick={() =>
+                        void handleResendConfirmation(pendingConfirmationEmail)
+                      }
+                      className="mt-1.5 font-semibold text-[#1f3018] underline decoration-[#1f3018]/65 underline-offset-2 hover:text-[#121d0d] disabled:opacity-60"
+                    >
+                      {resendingConfirmation
+                        ? "Sending..."
+                        : "Resend verification email"}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -563,7 +765,23 @@ export function AuthForm({ mode, brandName, brandSubtitle }: AuthFormProps) {
                 className="flex items-start gap-2 rounded-[4px] border border-[#7c2520]/45 bg-[#b23a33]/15 px-3 py-2 text-[11.5px] leading-snug text-[#5f1814]"
               >
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-[#7c2520]" />
-                <span>{errorMessage}</span>
+                <div>
+                  <span>{errorMessage}</span>
+                  {pendingConfirmationEmail && !confirmationSentTo && (
+                    <button
+                      type="button"
+                      disabled={resendingConfirmation}
+                      onClick={() =>
+                        void handleResendConfirmation(pendingConfirmationEmail)
+                      }
+                      className="mt-1.5 block font-semibold text-[#4f120e] underline decoration-[#4f120e]/65 underline-offset-2 hover:text-[#2f0806] disabled:opacity-60"
+                    >
+                      {resendingConfirmation
+                        ? "Sending..."
+                        : "Resend verification email"}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

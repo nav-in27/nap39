@@ -159,6 +159,13 @@ export async function POST(request: Request) {
       );
     }
 
+    const { invalidateUserDataTags, subjectTag } = await import("@/lib/db/cache-tags");
+    invalidateUserDataTags(
+      auth.user.id,
+      ["pyq", "history", "llm-usage"],
+      [subjectTag(subject.id)]
+    );
+
     return NextResponse.json({
       ok: true,
       paper,

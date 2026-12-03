@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
@@ -71,6 +71,52 @@ const iconMap = {
 
 export function RewardsView({ progress, loadError }: RewardsViewProps) {
   const [filter, setFilter] = useState<AchievementFilter>("all");
+  const [mountCharts, setMountCharts] = useState(false);
+  const chartsAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (mountCharts) return;
+    let cancelled = false;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const node = chartsAnchorRef.current;
+
+    const enableCharts = () => {
+      if (!cancelled) setMountCharts(true);
+    };
+
+    let observer: IntersectionObserver | null = null;
+    if (node && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            enableCharts();
+            observer?.disconnect();
+          }
+        },
+        { rootMargin: "120px" }
+      );
+      observer.observe(node);
+    }
+
+    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+      const idleId = window.requestIdleCallback(() => {
+        idleTimer = setTimeout(enableCharts, 300);
+      });
+      return () => {
+        cancelled = true;
+        observer?.disconnect();
+        if (idleTimer) clearTimeout(idleTimer);
+        window.cancelIdleCallback(idleId);
+      };
+    }
+
+    idleTimer = setTimeout(enableCharts, 350);
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      if (idleTimer) clearTimeout(idleTimer);
+    };
+  }, [mountCharts]);
 
   const earnedCount = progress.achievements.filter((a) => a.unlocked).length;
   const lockedCount = progress.achievements.length - earnedCount;
@@ -278,13 +324,22 @@ export function RewardsView({ progress, loadError }: RewardsViewProps) {
       </div>
 
       {/* Recharts Daily/Weekly + Syllabus Completion % + Confidence Heatmap */}
-      <ProgressCharts
-        dailyChart={progress.dailyChart}
-        weeklyChart={progress.weeklyChart}
-        subjectProgress={progress.subjectProgress}
-        confidenceHeatmap={progress.confidenceHeatmap}
-        dailyGoalMinutes={progress.dailyGoalMinutes}
-      />
+      <div ref={chartsAnchorRef} className="min-h-[260px]">
+        {mountCharts ? (
+          <ProgressCharts
+            dailyChart={progress.dailyChart}
+            weeklyChart={progress.weeklyChart}
+            subjectProgress={progress.subjectProgress}
+            confidenceHeatmap={progress.confidenceHeatmap}
+            dailyGoalMinutes={progress.dailyGoalMinutes}
+          />
+        ) : (
+          <div aria-hidden="true" className="grid gap-4 lg:grid-cols-2">
+            <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
+            <div className="h-64 animate-pulse rounded-2xl border border-border bg-card/70" />
+          </div>
+        )}
+      </div>
 
       {/* Table-Driven Achievements Catalog */}
       <Card className="rounded-2xl border border-border bg-card py-5 ring-0">

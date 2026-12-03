@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { m, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
   Calendar,
@@ -11,9 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Copy,
   Download,
-  ExternalLink,
   Flame,
   LayoutGrid,
   Loader2,
@@ -22,7 +20,6 @@ import {
   SkipForward,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
   Upload,
   Wand2,
   X,
@@ -41,6 +38,12 @@ import {
 } from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
+import { VirtualList } from "@/components/shared/virtual-list";
+import {
+  SWR_KEYS,
+  useInvalidateStudyCaches,
+  useSessionsCache,
+} from "@/lib/swr/use-study-data";
 import {
   fireDayCompleteCelebration,
   fireDoneButtonConfetti,
@@ -66,19 +69,44 @@ import {
   type StudyPhase,
   type TopicPlannerResult,
 } from "@/lib/scheduler";
-import {
-  PlannerConfigPanel,
-  type PlannerFormState,
-} from "./planner-config-panel";
+import type { PlannerFormState } from "./planner-config-panel";
+
+const PlannerConfigPanel = dynamic(
+  () =>
+    import("./planner-config-panel").then((mod) => mod.PlannerConfigPanel),
+  {
+    loading: () => (
+      <div className="h-44 animate-pulse rounded-2xl border border-border bg-card/70" />
+    ),
+  }
+);
 import {
   buildHorizonDays,
   buildSafeFullDayPlan,
   buildScheduleKpis,
-  buildTimetableMatrixRows,
   buildWeeklyOverviews,
   formatIsoShortLabel,
   formatMinutesLabel,
 } from "./schedule-adapters";
+
+const SharePlanPanel = dynamic(
+  () => import("./share-plan-panel").then((mod) => mod.SharePlanPanel),
+  {
+    loading: () => (
+      <div className="h-28 animate-pulse rounded-2xl border border-border bg-surface-warm/70" />
+    ),
+  }
+);
+
+const ScheduleMatrixPanel = dynamic(
+  () =>
+    import("./schedule-matrix-panel").then((mod) => mod.ScheduleMatrixPanel),
+  {
+    loading: () => (
+      <div className="h-[340px] animate-pulse rounded-3xl border border-border/70 bg-card/70" />
+    ),
+  }
+);
 
 type SessionActionKind = "done" | "missed" | "skip" | "planned";
 
@@ -168,7 +196,8 @@ export function ScheduleView({
 }: ScheduleViewProps) {
   const router = useRouter();
   const { showToast } = useToast();
-  const reducedMotion = useReducedMotion();
+  const invalidateStudyCaches = useInvalidateStudyCaches();
+  const { sessions, mutateSessions } = useSessionsCache(initialSessions);
 
   const [activeTab, setActiveTab] = useState<ScheduleTab>("weekly");
   const [showConfigurator, setShowConfigurator] = useState(
@@ -177,8 +206,21 @@ export function ScheduleView({
   const [plannerForm, setPlannerForm] = useState<PlannerFormState>(
     DEFAULT_PLANNER_STATE
   );
-  const [sessions, setSessions] =
-    useState<StudySessionWithDetails[]>(initialSessions);
+  const setSessions = (
+    updater:
+      | StudySessionWithDetails[]
+      | ((prev: StudySessionWithDetails[]) => StudySessionWithDetails[])
+  ) => {
+    void mutateSessions(
+      (curr) => {
+        const base = curr?.sessions ?? sessions;
+        return {
+          sessions: typeof updater === "function" ? updater(base) : updater,
+        };
+      },
+      false
+    );
+  };
   const [horizonStart, setHorizonStart] = useState(todayDate);
   const [selectedDate, setSelectedDate] = useState(todayDate);
   const [matrixExpanded, setMatrixExpanded] = useState(true);
@@ -202,9 +244,6 @@ export function ScheduleView({
   const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
 
   const [shareOpen, setShareOpen] = useState(false);
-  const [shareLoading, setShareLoading] = useState(false);
-  const [activeShareToken, setActiveShareToken] = useState<string | null>(null);
-  const [shareError, setShareError] = useState<string | null>(null);
 
   const horizonDays = useMemo(
     () =>
@@ -236,16 +275,6 @@ export function ScheduleView({
         fullDayPlan,
       }),
     [fullDayPlan, horizonDays]
-  );
-
-  const timetableMatrixRows = useMemo(
-    () =>
-      buildTimetableMatrixRows({
-        weeklyOverviews,
-        fullDayPlan,
-        fullDayConfig: plannerForm.fullDay,
-      }),
-    [fullDayPlan, plannerForm.fullDay, weeklyOverviews]
   );
 
   const kpis = useMemo(
@@ -338,6 +367,7 @@ export function ScheduleView({
       setLastPlanReport(payload.topicPlan);
       setRecalcSummary(null);
       setSessions([...preservedPast, ...newDetailed]);
+      invalidateStudyCaches([SWR_KEYS.sessions, SWR_KEYS.subjects, SWR_KEYS.topics]);
       setHorizonStart(todayDate);
       setSelectedDate(newDetailed[0]?.planned_date ?? todayDate);
 
@@ -379,6 +409,35 @@ export function ScheduleView({
     action: SessionActionKind,
     triggerElement?: HTMLElement | null
   ) {
+    const previousSessions = sessions;
+    const previousXp = xp;
+    const previousStreak = streak;
+    const previousStatusMap = topicStatusOverrides;
+
+    const optimisticStatus: StudySessionStatus =
+      action === "skip" ? "rescheduled" : action;
+
+    // Apply optimistic state & celebration immediately for < 100ms perceived feedback.
+    if (action === "done") {
+      void fireDoneButtonConfetti(triggerElement);
+      const daySessionsAfter = previousSessions
+        .filter((item) => item.planned_date === session.planned_date)
+        .map((item) =>
+          item.id === session.id ? { ...item, status: optimisticStatus } : item
+        );
+      if (
+        daySessionsAfter.length > 0 &&
+        daySessionsAfter.every((item) => item.status === "done")
+      ) {
+        void fireDayCompleteCelebration();
+      }
+    }
+
+    setSessions((prev) =>
+      prev.map((item) =>
+        item.id === session.id ? { ...item, status: optimisticStatus } : item
+      )
+    );
     setTogglingSessionId(session.id);
 
     try {
@@ -414,20 +473,7 @@ export function ScheduleView({
       const updatedStatus: StudySessionStatus = payload.session.status;
 
       if (action === "done") {
-        void fireDoneButtonConfetti(triggerElement);
-        const daySessionsAfter = sessions
-          .filter((item) => item.planned_date === session.planned_date)
-          .map((item) =>
-            item.id === session.id ? { ...item, status: updatedStatus } : item
-          );
-        if (
-          daySessionsAfter.length > 0 &&
-          daySessionsAfter.every((item) => item.status === "done")
-        ) {
-          void fireDayCompleteCelebration();
-        }
-
-        const nextStatusMap = new Map(topicStatusOverrides);
+        const nextStatusMap = new Map(previousStatusMap);
         if (payload.rewards) {
           setXp(payload.rewards.nextXp);
           setStreak(payload.rewards.nextStreak);
@@ -520,8 +566,13 @@ export function ScheduleView({
         });
       }
 
+      invalidateStudyCaches([SWR_KEYS.sessions, SWR_KEYS.topics, SWR_KEYS.subjects]);
       router.refresh();
     } catch (error) {
+      setSessions(previousSessions);
+      setXp(previousXp);
+      setStreak(previousStreak);
+      setTopicStatusOverrides(previousStatusMap);
       showToast({
         variant: "error",
         title: "Update failed",
@@ -566,116 +617,13 @@ export function ScheduleView({
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `mot-study-schedule-${todayDate}.csv`;
+    link.download = `nap39-study-schedule-${todayDate}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }
 
-  async function handleToggleSharePanel() {
-    const nextOpen = !shareOpen;
-    setShareOpen(nextOpen);
-    if (!nextOpen) return;
-
-    setShareLoading(true);
-    setShareError(null);
-    try {
-      const res = await fetch("/api/schedule/share");
-      const payload = (await res.json()) as {
-        error?: string;
-        share?: { token: string } | null;
-      };
-      if (!res.ok) {
-        throw new Error(payload.error ?? "Failed to load share status.");
-      }
-      setActiveShareToken(payload.share?.token ?? null);
-    } catch (error) {
-      setShareError(
-        error instanceof Error ? error.message : "Could not check share link."
-      );
-    } finally {
-      setShareLoading(false);
-    }
-  }
-
-  async function handleCreateShareLink() {
-    setShareLoading(true);
-    setShareError(null);
-    try {
-      const res = await fetch("/api/schedule/share", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "My AI Study Plan" }),
-      });
-      const payload = (await res.json()) as {
-        error?: string;
-        share?: { token: string };
-      };
-      if (!res.ok || !payload.share) {
-        throw new Error(payload.error ?? "Could not create share link.");
-      }
-      setActiveShareToken(payload.share.token);
-      showToast({
-        variant: "success",
-        title: "Read-only share link created",
-        description: "Anyone with this link can view your study schedule.",
-      });
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : "Failed to create share link.";
-      setShareError(msg);
-      showToast({
-        variant: "error",
-        title: "Share error",
-        description: msg,
-      });
-    } finally {
-      setShareLoading(false);
-    }
-  }
-
-  async function handleRevokeShareLink() {
-    setShareLoading(true);
-    setShareError(null);
-    try {
-      const res = await fetch("/api/schedule/share", { method: "DELETE" });
-      const payload = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        throw new Error(payload.error ?? "Could not revoke share link.");
-      }
-      setActiveShareToken(null);
-      showToast({
-        variant: "info",
-        title: "Share link revoked",
-        description: "The previous public link is no longer accessible.",
-      });
-    } catch (error) {
-      setShareError(
-        error instanceof Error ? error.message : "Failed to revoke share link."
-      );
-    } finally {
-      setShareLoading(false);
-    }
-  }
-
-  async function handleCopyShareUrl(sharePath: string) {
-    try {
-      const fullUrl =
-        typeof window !== "undefined"
-          ? `${window.location.origin}${sharePath}`
-          : sharePath;
-      await navigator.clipboard.writeText(fullUrl);
-      showToast({
-        variant: "success",
-        title: "Share URL copied",
-        description: fullUrl,
-      });
-    } catch {
-      showToast({
-        variant: "info",
-        title: "Copy URL manually",
-        description: sharePath,
-      });
-    }
+  function handleToggleSharePanel() {
+    setShareOpen((prev) => !prev);
   }
 
   const selectedDateLabel = formatIsoShortLabel(selectedDate);
@@ -751,7 +699,7 @@ export function ScheduleView({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void handleToggleSharePanel()}
+              onClick={handleToggleSharePanel}
               className="rounded-xl bg-card"
             >
               <Share2 className="size-3.5" />
@@ -796,88 +744,7 @@ export function ScheduleView({
       </div>
 
       {/* Read-Only Share Link Drawer */}
-      {shareOpen && (
-        <Card className="rounded-2xl border border-border bg-surface-warm/70 py-4 ring-0">
-          <CardContent className="space-y-3 px-5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold">
-                  Read-Only Study Plan Share Link
-                </h2>
-                <p className="text-[11px] text-muted-foreground">
-                  Random token URL displaying only subject exam dates and study session blocks. Revocable at any time.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close share panel"
-                onClick={() => setShareOpen(false)}
-                className="rounded-lg p-1 text-muted-foreground hover:bg-card"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            {shareError && (
-              <p className="text-destructive">{shareError}</p>
-            )}
-
-            {shareLoading ? (
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" />
-                <span>Checking active share token...</span>
-              </div>
-            ) : activeShareToken ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="rounded-xl border border-border bg-card px-3 py-1.5 text-[11px]">
-                  /share/{activeShareToken}
-                </code>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void handleCopyShareUrl(`/share/${activeShareToken}`)
-                  }
-                  className="h-8 rounded-xl bg-card"
-                >
-                  <Copy className="size-3.5" />
-                  Copy Link
-                </Button>
-                <Button
-                  render={<Link href={`/share/${activeShareToken}`} />}
-                  size="sm"
-                  variant="outline"
-                  className="h-8 rounded-xl bg-card"
-                >
-                  <ExternalLink className="size-3.5" />
-                  Preview
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleRevokeShareLink()}
-                  className="h-8 rounded-xl border-destructive/30 bg-card text-destructive hover:bg-tone-crimson/20"
-                >
-                  <Trash2 className="size-3.5" />
-                  Revoke Link
-                </Button>
-              </div>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleCreateShareLink()}
-                className="rounded-xl bg-primary text-primary-foreground"
-              >
-                <Share2 className="size-3.5" />
-                Generate Read-Only Share Link
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {shareOpen && <SharePlanPanel onClose={() => setShareOpen(false)} />}
 
       {/* Load Error Banner */}
       {loadError && (
@@ -1419,128 +1286,15 @@ export function ScheduleView({
           {/* Full-Day Timetable Matrix */}
           {((activeTab === "weekly" && matrixExpanded) ||
             activeTab === "matrix") && (
-            <section
-              aria-label="Full-Day Timetable Matrix"
-              className="rounded-3xl border border-border/70 bg-[#dfe2d7]/75 px-4 py-6 shadow-[0_1px_3px_rgba(34,31,26,0.04)] sm:px-8 sm:py-8 dark:bg-surface-warm/75"
-            >
-              <div className="flex flex-col items-center gap-1.5 text-center">
-                <h2 className="font-serif text-3xl italic tracking-tight text-[#4c513e] sm:text-[34px] dark:text-foreground">
-                  study schedule
-                </h2>
-                <p className="text-[11px] font-semibold tracking-[0.2em] text-[#757464] uppercase dark:text-muted-foreground">
-                  {horizonDays[0]?.monthShort ?? ""}{" "}
-                  {horizonDays[0]?.dateNum ?? ""} –{" "}
-                  {horizonDays[horizonDays.length - 1]?.monthShort ?? ""}{" "}
-                  {horizonDays[horizonDays.length - 1]?.dateNum ?? ""} · FOCUS:{" "}
-                  {selectedDateLabel.dayShort} {selectedDateLabel.dateNum}
-                </p>
-              </div>
-
-              <div className="mt-5 rounded-[28px] bg-[#edefe8]/95 px-3 py-5 shadow-[0_1px_2px_rgba(34,31,26,0.03)] sm:px-7 sm:py-7 dark:bg-card/90">
-                <div className="overflow-x-auto pb-1">
-                  <div className="min-w-[780px]">
-                    {/* Day Capsule Headers */}
-                    <div className="grid grid-cols-[108px_repeat(7,minmax(92px,1fr))] items-center gap-x-2 pb-4">
-                      <div />
-                      {weeklyOverviews.map((day) => {
-                        const isSelected = selectedDate === day.date;
-                        return (
-                          <button
-                            key={day.date}
-                            type="button"
-                            onClick={() => setSelectedDate(day.date)}
-                            className={cn(
-                              "flex flex-col items-center justify-center rounded-full px-3 py-2 text-center transition-[transform,background-color,box-shadow] duration-150 hover:-translate-y-[0.5px] active:scale-[0.98]",
-                              isSelected
-                                ? "bg-primary text-primary-foreground ring-2 ring-primary/30 ring-offset-2 ring-offset-[#edefe8] dark:ring-offset-card"
-                                : "bg-[#494c3b] text-[#f5f3ec] hover:bg-[#3c3f30] dark:bg-tone-olive dark:text-tone-olive-foreground"
-                            )}
-                          >
-                            <span className="text-xs leading-none font-bold tracking-[0.06em] uppercase">
-                              {day.dayShort}
-                            </span>
-                            <span className="mt-0.5 text-[9px] leading-none font-medium tracking-wider opacity-80">
-                              {day.dateLabel}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Time-Aligned Rows with Continuous Vertical Divider */}
-                    {timetableMatrixRows.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-muted-foreground">
-                        No timetable slots available. Adjust your wake/sleep window in Configure Constraints.
-                      </p>
-                    ) : (
-                      <div>
-                        {timetableMatrixRows.map((row) => (
-                          <div
-                            key={row.id}
-                            className="grid grid-cols-[108px_repeat(7,minmax(92px,1fr))] items-stretch gap-x-2"
-                          >
-                            <div className="flex items-center justify-center border-r border-[#8d8d7a]/55 py-2.5 pr-3 text-xs font-medium text-[#2c2c23] tabular-nums sm:text-[13px] dark:border-border dark:text-foreground/90">
-                              {row.timeLabel}
-                            </div>
-
-                            {row.cells.map((cell) => {
-                              const isSelectedCol = selectedDate === cell.date;
-                              return (
-                                <button
-                                  key={`${row.id}-${cell.date}`}
-                                  type="button"
-                                  title={cell.tooltip}
-                                  onClick={() => setSelectedDate(cell.date)}
-                                  className={cn(
-                                    "flex min-h-[44px] flex-col items-center justify-center rounded-lg px-1.5 py-2 text-center transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04]"
-                                  )}
-                                >
-                                  {cell.kind === "study" ? (
-                                    <>
-                                      <span
-                                        className={cn(
-                                          "line-clamp-2 text-[11px] leading-tight font-bold tracking-[0.04em] text-[#26251d] uppercase dark:text-foreground",
-                                          isSelectedCol && "underline decoration-[#494c3b]/45 underline-offset-2",
-                                          cell.isContinuation && "opacity-65"
-                                        )}
-                                      >
-                                        {cell.primaryLabel}
-                                      </span>
-                                      {!cell.isContinuation &&
-                                        cell.secondaryLabel && (
-                                          <span className="mt-0.5 line-clamp-1 text-[10px] leading-tight text-muted-foreground">
-                                            {cell.secondaryLabel}
-                                          </span>
-                                        )}
-                                    </>
-                                  ) : cell.kind === "college" ? (
-                                    <span className="line-clamp-2 text-[11px] font-semibold tracking-[0.04em] text-[#494c3b] uppercase dark:text-tone-sage-foreground">
-                                      {cell.primaryLabel}
-                                    </span>
-                                  ) : cell.kind === "commitment" ? (
-                                    <span className="line-clamp-2 text-[11px] font-semibold tracking-[0.03em] text-tone-amber-foreground">
-                                      {cell.primaryLabel}
-                                    </span>
-                                  ) : cell.kind === "meal" ? (
-                                    <span className="line-clamp-1 text-[11px] font-medium text-muted-foreground">
-                                      {cell.primaryLabel}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] font-medium tracking-[0.06em] text-[#757566] uppercase dark:text-muted-foreground/70">
-                                      {cell.primaryLabel}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </section>
+            <ScheduleMatrixPanel
+              horizonDays={horizonDays}
+              weeklyOverviews={weeklyOverviews}
+              fullDayPlan={fullDayPlan}
+              fullDayConfig={plannerForm.fullDay}
+              selectedDate={selectedDate}
+              selectedDateLabel={selectedDateLabel}
+              onSelectDate={setSelectedDate}
+            />
           )}
 
           {/* Selected Day Topic-Wise Sessions */}
@@ -1568,7 +1322,12 @@ export function ScheduleView({
               />
             ) : (
               <StaggerGrid key={selectedDate} className="space-y-3">
-                {selectedDaySessions.map((session, idx) => {
+                <VirtualList
+                  items={selectedDaySessions}
+                  estimateHeight={124}
+                  className="space-y-3"
+                  getKey={(session) => session.id}
+                  renderItem={(session, idx) => {
                   const placedBlock = selectedDayPlaced[idx];
                   const isDone = session.status === "done";
                   const isMissed = session.status === "missed";
@@ -1592,10 +1351,12 @@ export function ScheduleView({
                         : "neutral";
 
                   return (
-                    <StaggerItem key={session.id}>
-                      <m.div
-                        animate={{ opacity: isDone ? 0.86 : 1 }}
-                        transition={{ duration: reducedMotion ? 0.14 : 0.24 }}
+                    <StaggerItem>
+                      <div
+                        className={cn(
+                          "transition-opacity duration-200",
+                          isDone ? "opacity-[0.86]" : "opacity-100"
+                        )}
                       >
                         <Card
                           className={cn(
@@ -1607,24 +1368,16 @@ export function ScheduleView({
                         >
                           <CardContent className="flex flex-col gap-3 px-5 sm:flex-row sm:items-center sm:justify-between">
                             <div className="flex min-w-0 items-start gap-3">
-                              <m.span
-                                animate={
-                                  isDone
-                                    ? reducedMotion
-                                      ? { opacity: 1 }
-                                      : { scale: [0.6, 1.18, 1] }
-                                    : { scale: 1 }
-                                }
-                                transition={{ duration: reducedMotion ? 0.14 : 0.24 }}
+                              <span
                                 className={cn(
-                                  "mt-1 flex size-5 shrink-0 items-center justify-center rounded-md border",
+                                  "mt-1 flex size-5 shrink-0 items-center justify-center rounded-md border transition-transform duration-200",
                                   isDone
-                                    ? "border-primary bg-primary text-primary-foreground"
+                                    ? "scale-100 border-primary bg-primary text-primary-foreground"
                                     : isMissed
-                                      ? "border-destructive bg-tone-crimson/30 text-destructive"
+                                      ? "scale-100 border-destructive bg-tone-crimson/30 text-destructive"
                                       : isSkipped
-                                        ? "border-amber-700/40 bg-tone-amber/60 text-tone-amber-foreground"
-                                        : "border-border bg-surface-warm/60 text-muted-foreground"
+                                        ? "scale-100 border-amber-700/40 bg-tone-amber/60 text-tone-amber-foreground"
+                                        : "scale-100 border-border bg-surface-warm/60 text-muted-foreground"
                                 )}
                               >
                                 {isDone ? (
@@ -1636,7 +1389,7 @@ export function ScheduleView({
                                 ) : (
                                   <Clock className="size-3" />
                                 )}
-                              </m.span>
+                              </span>
                           <div className="min-w-0 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2 text-xs">
                               <StatusBadge
@@ -1754,10 +1507,11 @@ export function ScheduleView({
                         </div>
                       </CardContent>
                     </Card>
-                      </m.div>
+                      </div>
                     </StaggerItem>
                   );
-                })}
+                }}
+                />
               </StaggerGrid>
             )}
           </section>

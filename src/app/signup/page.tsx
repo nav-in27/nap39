@@ -3,9 +3,9 @@ import { AuthForm } from "@/components/auth/auth-form";
 import { appShellData } from "@/lib/mock";
 
 export const metadata: Metadata = {
-  title: "Sign Up — MOT",
+  title: "Sign Up — nap39",
   description:
-    "Create your MOT study account to organize syllabi, PYQ trends, and daily study schedules.",
+    "Create your nap39 study account to organize syllabi, PYQ trends, and daily study schedules.",
 };
 
 export default function SignupPage() {

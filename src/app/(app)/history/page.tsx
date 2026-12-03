@@ -2,7 +2,8 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { HistoryView } from "@/components/history/history-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
-import { createEmptyHistoryData, getUserHistoryData } from "@/lib/db/history";
+import { createEmptyHistoryData } from "@/lib/db/history";
+import { getCachedHistoryData } from "@/lib/db/cached-reads";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
@@ -22,7 +23,7 @@ async function HistoryContent() {
 
   try {
     const supabase = await createSupabaseServerClient();
-    data = await getUserHistoryData(supabase, user.id, todayDate);
+    data = await getCachedHistoryData(supabase, user.id, todayDate);
   } catch (error) {
     if (!isMissingDatabaseSchemaError(error)) {
       loadError =

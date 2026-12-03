@@ -28,30 +28,25 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useToast } from "@/components/shared/toast-provider";
-import { createSubjectSchema } from "@/lib/db/schemas";
+import { validateCreateSubjectClient } from "@/lib/db/client-validators";
 
 const SyllabusReview = dynamic(() =>
   import("@/components/upload/syllabus-review").then(
     (mod) => mod.SyllabusReview
   )
 );
-import { createSupabaseBrowserClient } from "@/lib/db/supabase-browser";
 import type { SubjectWithStats } from "@/lib/db/subjects";
 import {
   analyzeSyllabusCoverage,
   buildMissedSyllabusChunkText,
   type SyllabusCoverageReport,
 } from "@/lib/parsers/coverage";
-import {
-  mergeSyllabusChunks,
-  type ExtractedUnit,
-  type SyllabusExtraction,
-} from "@/lib/parsers/merge-syllabus";
+import type { ExtractedUnit, SyllabusExtraction } from "@/lib/parsers/merge-syllabus";
 import type { UploadData } from "@/lib/mock";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"];
-const PENDING_REVIEW_STORAGE_KEY = "mot_pending_syllabus_review_v1";
+const PENDING_REVIEW_STORAGE_KEY = "nap39_pending_syllabus_review_v1";
 const MAX_RECOVERY_PASSES = 2;
 
 type PreparedReview = {
@@ -68,8 +63,8 @@ let cachedRawDraft: string | null = null;
 let cachedParsedDraft: PreparedReview | null = null;
 
 function subscribePendingReview(callback: () => void) {
-  window.addEventListener("mot-pending-review", callback);
-  return () => window.removeEventListener("mot-pending-review", callback);
+  window.addEventListener("nap39-pending-review", callback);
+  return () => window.removeEventListener("nap39-pending-review", callback);
 }
 
 function getPendingReviewSnapshot(): PreparedReview | null {
@@ -169,7 +164,7 @@ export function UploadView({
       } else {
         window.sessionStorage.removeItem(PENDING_REVIEW_STORAGE_KEY);
       }
-      window.dispatchEvent(new Event("mot-pending-review"));
+      window.dispatchEvent(new Event("nap39-pending-review"));
     } catch {
       // Ignore storage quota errors
     }
@@ -177,7 +172,7 @@ export function UploadView({
 
   async function handleCreateSubject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = createSubjectSchema.safeParse({
+    const parsed = validateCreateSubjectClient({
       name: newSubjectName,
       examDate: newSubjectExamDate || null,
     });
@@ -186,7 +181,7 @@ export function UploadView({
       showToast({
         variant: "error",
         title: "Invalid Subject",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
@@ -293,6 +288,9 @@ export function UploadView({
       percent: 84,
     });
 
+    const { mergeSyllabusChunks } = await import(
+      "@/lib/parsers/merge-syllabus"
+    );
     let merged = mergeSyllabusChunks(collected);
     let coverage: SyllabusCoverageReport | null = state.extractedText
       ? analyzeSyllabusCoverage(state.extractedText, merged)
@@ -430,6 +428,9 @@ export function UploadView({
         percent: 15,
       });
 
+      const { createSupabaseBrowserClient } = await import(
+        "@/lib/db/supabase-browser"
+      );
       const supabase = createSupabaseBrowserClient();
       const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
       const storagePath = `${userId}/syllabi/${Date.now()}-${safeFileName}`;

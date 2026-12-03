@@ -1,8 +1,8 @@
 import {
   computeTopicSimilarity,
   normalizeComparisonKey,
-  type SyllabusExtraction,
-} from "./merge-syllabus.ts";
+} from "./similarity.ts";
+import type { SyllabusExtraction } from "./merge-syllabus.ts";
 import {
   parseSyllabusStructure,
   type SyllabusCandidatePhrase,

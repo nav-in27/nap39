@@ -25,14 +25,16 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { AnimatedProgressBar } from "@/components/shared/motion";
 import { useToast } from "@/components/shared/toast-provider";
+import { VirtualList } from "@/components/shared/virtual-list";
 import {
-  createTopicSchema,
-  createUnitSchema,
-  topicStatusValues,
-  updateSubjectSchema,
-  updateTopicSchema,
-} from "@/lib/db/schemas";
+  CLIENT_TOPIC_STATUS_VALUES,
+  validateCreateTopicClient,
+  validateCreateUnitClient,
+  validateUpdateSubjectClient,
+  validateUpdateTopicClient,
+} from "@/lib/db/client-validators";
 import type { SubjectRow, TopicRow, TopicStatus, UnitRow } from "@/lib/db/types";
+import { SWR_KEYS, topicsBySubjectKey, useInvalidateStudyCaches } from "@/lib/swr/use-study-data";
 
 interface SubjectDetailViewProps {
   initialSubject: SubjectRow;
@@ -64,6 +66,7 @@ export function SubjectDetailView({
 }: SubjectDetailViewProps) {
   const router = useRouter();
   const { showToast } = useToast();
+  const invalidateStudyCaches = useInvalidateStudyCaches();
 
   const [subject, setSubject] = useState<SubjectRow>(initialSubject);
   const [units, setUnits] = useState<UnitRow[]>(initialUnits);
@@ -110,7 +113,7 @@ export function SubjectDetailView({
 
   async function handleSaveSubject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = updateSubjectSchema.safeParse({
+    const parsed = validateUpdateSubjectClient({
       name: subjectNameDraft,
       examDate: subjectDateDraft || null,
     });
@@ -118,11 +121,21 @@ export function SubjectDetailView({
       showToast({
         variant: "error",
         title: "Invalid Subject",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
 
+    const prevSubject = subject;
+    setSubject({
+      ...subject,
+      name: parsed.data.name ?? subject.name,
+      exam_date:
+        parsed.data.examDate !== undefined
+          ? parsed.data.examDate
+          : subject.exam_date,
+    });
+    setEditingSubject(false);
     setSavingSubject(true);
     try {
       const res = await fetch(`/api/subjects/${subject.id}`, {
@@ -141,7 +154,7 @@ export function SubjectDetailView({
         throw new Error(payload?.error ?? "Could not update subject.");
       }
       setSubject(payload.subject);
-      setEditingSubject(false);
+      invalidateStudyCaches([SWR_KEYS.subjects, SWR_KEYS.topics, topicsBySubjectKey(subject.id)]);
       showToast({
         variant: "success",
         title: "Subject updated",
@@ -149,6 +162,8 @@ export function SubjectDetailView({
       });
       router.refresh();
     } catch (error) {
+      setSubject(prevSubject);
+      setEditingSubject(true);
       showToast({
         variant: "error",
         title: "Update Failed",
@@ -162,7 +177,7 @@ export function SubjectDetailView({
 
   async function handleAddUnit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = createUnitSchema.safeParse({
+    const parsed = validateCreateUnitClient({
       subjectId: subject.id,
       name: unitName,
       orderIndex: units.length,
@@ -171,7 +186,7 @@ export function SubjectDetailView({
       showToast({
         variant: "error",
         title: "Invalid Unit",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
@@ -213,7 +228,7 @@ export function SubjectDetailView({
 
   async function handleAddTopic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = createTopicSchema.safeParse({
+    const parsed = validateCreateTopicClient({
       subjectId: subject.id,
       unitId: topicUnitId ? topicUnitId : null,
       name: topicName,
@@ -225,11 +240,29 @@ export function SubjectDetailView({
       showToast({
         variant: "error",
         title: "Invalid Topic",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
 
+    const tempId = `optimistic-${crypto.randomUUID()}`;
+    const optimisticTopic: TopicRow = {
+      id: tempId,
+      subject_id: subject.id,
+      unit_id: parsed.data.unitId ?? null,
+      user_id: "optimistic",
+      name: parsed.data.name,
+      difficulty: parsed.data.difficulty,
+      importance: parsed.data.importance,
+      confidence: parsed.data.confidence,
+      status: parsed.data.status,
+      estimated_minutes: parsed.data.estimatedMinutes,
+      created_at: new Date().toISOString(),
+    };
+
+    const prevTopics = topics;
+    setTopics((prev) => [...prev, optimisticTopic]);
+    setTopicName("");
     setCreatingTopic(true);
     try {
       const res = await fetch("/api/topics", {
@@ -244,8 +277,10 @@ export function SubjectDetailView({
       if (!res.ok || !payload?.topic) {
         throw new Error(payload?.error ?? "Could not add topic.");
       }
-      setTopics((prev) => [...prev, payload.topic!]);
-      setTopicName("");
+      setTopics((prev) =>
+        prev.map((t) => (t.id === tempId ? payload.topic! : t))
+      );
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects, topicsBySubjectKey(subject.id)]);
       showToast({
         variant: "success",
         title: "Topic added",
@@ -253,6 +288,8 @@ export function SubjectDetailView({
       });
       router.refresh();
     } catch (error) {
+      setTopics(prevTopics);
+      setTopicName(parsed.data.name);
       showToast({
         variant: "error",
         title: "Add Topic Failed",
@@ -265,6 +302,12 @@ export function SubjectDetailView({
   }
 
   async function handleStatusChange(topic: TopicRow, nextStatus: TopicStatus) {
+    const previousStatus = topic.status;
+    setTopics((prev) =>
+      prev.map((item) =>
+        item.id === topic.id ? { ...item, status: nextStatus } : item
+      )
+    );
     setBusyTopicId(topic.id);
     try {
       const res = await fetch(`/api/topics/${topic.id}`, {
@@ -282,6 +325,7 @@ export function SubjectDetailView({
       setTopics((prev) =>
         prev.map((item) => (item.id === topic.id ? payload.topic! : item))
       );
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects, topicsBySubjectKey(subject.id)]);
       showToast({
         variant: "success",
         title: "Status updated",
@@ -289,6 +333,11 @@ export function SubjectDetailView({
       });
       router.refresh();
     } catch (error) {
+      setTopics((prev) =>
+        prev.map((item) =>
+          item.id === topic.id ? { ...item, status: previousStatus } : item
+        )
+      );
       showToast({
         variant: "error",
         title: "Status Update Failed",
@@ -315,7 +364,7 @@ export function SubjectDetailView({
     event.preventDefault();
     if (!editingTopic) return;
 
-    const parsed = updateTopicSchema.safeParse({
+    const parsed = validateUpdateTopicClient({
       name: editName,
       unitId: editUnitId ? editUnitId : null,
       difficulty: editDifficulty,
@@ -329,14 +378,37 @@ export function SubjectDetailView({
       showToast({
         variant: "error",
         title: "Invalid Topic Data",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
 
+    const target = editingTopic;
+    const prevTopics = topics;
+    setTopics((prev) =>
+      prev.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              name: parsed.data.name ?? item.name,
+              unit_id:
+                parsed.data.unitId !== undefined
+                  ? parsed.data.unitId
+                  : item.unit_id,
+              difficulty: parsed.data.difficulty ?? item.difficulty,
+              importance: parsed.data.importance ?? item.importance,
+              confidence: parsed.data.confidence ?? item.confidence,
+              estimated_minutes:
+                parsed.data.estimatedMinutes ?? item.estimated_minutes,
+              status: parsed.data.status ?? item.status,
+            }
+          : item
+      )
+    );
+    setEditingTopic(null);
     setSavingTopic(true);
     try {
-      const res = await fetch(`/api/topics/${editingTopic.id}`, {
+      const res = await fetch(`/api/topics/${target.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
@@ -349,9 +421,9 @@ export function SubjectDetailView({
         throw new Error(payload?.error ?? "Could not save topic changes.");
       }
       setTopics((prev) =>
-        prev.map((item) => (item.id === editingTopic.id ? payload.topic! : item))
+        prev.map((item) => (item.id === target.id ? payload.topic! : item))
       );
-      setEditingTopic(null);
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects, topicsBySubjectKey(subject.id)]);
       showToast({
         variant: "success",
         title: "Topic updated",
@@ -359,6 +431,8 @@ export function SubjectDetailView({
       });
       router.refresh();
     } catch (error) {
+      setTopics(prevTopics);
+      setEditingTopic(target);
       showToast({
         variant: "error",
         title: "Save Failed",
@@ -371,6 +445,8 @@ export function SubjectDetailView({
   }
 
   async function handleDeleteTopic(topic: TopicRow) {
+    const prevTopics = topics;
+    setTopics((prev) => prev.filter((item) => item.id !== topic.id));
     setBusyTopicId(topic.id);
     try {
       const res = await fetch(`/api/topics/${topic.id}`, {
@@ -382,7 +458,12 @@ export function SubjectDetailView({
       if (!res.ok) {
         throw new Error(payload?.error ?? "Could not delete topic.");
       }
-      setTopics((prev) => prev.filter((item) => item.id !== topic.id));
+      invalidateStudyCaches([
+        SWR_KEYS.topics,
+        SWR_KEYS.subjects,
+        SWR_KEYS.sessions,
+        topicsBySubjectKey(subject.id),
+      ]);
       showToast({
         variant: "success",
         title: "Topic deleted",
@@ -390,6 +471,7 @@ export function SubjectDetailView({
       });
       router.refresh();
     } catch (error) {
+      setTopics(prevTopics);
       showToast({
         variant: "error",
         title: "Delete Failed",
@@ -480,7 +562,7 @@ export function SubjectDetailView({
             }
             className="h-8 rounded-xl border border-border bg-surface-warm/60 px-2.5 text-xs font-medium"
           >
-            {topicStatusValues.map((statusVal) => (
+            {CLIENT_TOPIC_STATUS_VALUES.map((statusVal) => (
               <option key={statusVal} value={statusVal}>
                 {statusLabels[statusVal]}
               </option>
@@ -813,9 +895,13 @@ export function SubjectDetailView({
                       No topics in this unit yet. Select this unit in the Add Topic form above.
                     </p>
                   ) : (
-                    <div className="space-y-2.5">
-                      {unitTopics.map(renderTopicRow)}
-                    </div>
+                    <VirtualList
+                      items={unitTopics}
+                      estimateHeight={76}
+                      className="space-y-2.5"
+                      getKey={(topic) => topic.id}
+                      renderItem={renderTopicRow}
+                    />
                   )}
                 </CardContent>
               </Card>
@@ -832,9 +918,13 @@ export function SubjectDetailView({
                     tone="neutral"
                   />
                 </div>
-                <div className="space-y-2.5">
-                  {unassignedTopics.map(renderTopicRow)}
-                </div>
+                <VirtualList
+                  items={unassignedTopics}
+                  estimateHeight={76}
+                  className="space-y-2.5"
+                  getKey={(topic) => topic.id}
+                  renderItem={renderTopicRow}
+                />
               </CardContent>
             </Card>
           )}
@@ -897,7 +987,7 @@ export function SubjectDetailView({
                     }
                     className="h-9 w-full rounded-xl border border-border bg-background px-2.5"
                   >
-                    {topicStatusValues.map((s) => (
+                    {CLIENT_TOPIC_STATUS_VALUES.map((s) => (
                       <option key={s} value={s}>
                         {statusLabels[s]}
                       </option>

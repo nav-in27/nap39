@@ -1,11 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags, subjectTag } from "@/lib/db/cache-tags";
+import { getCachedUserTopics } from "@/lib/db/cached-reads";
 import {
   createTopicSchema,
   formatZodError,
   uuidParamSchema,
 } from "@/lib/db/schemas";
-import { listUserTopics, TOPIC_COLUMNS } from "@/lib/db/subjects";
+import { TOPIC_COLUMNS } from "@/lib/db/subjects";
 
 export async function GET(request: NextRequest) {
   const auth = await requireApiUser();
@@ -35,7 +37,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const topics = await listUserTopics(auth.supabase, auth.user.id);
+    const topics = await getCachedUserTopics(auth.supabase, auth.user.id);
     return NextResponse.json({ topics });
   } catch (error) {
     const message =
@@ -51,31 +53,32 @@ export async function POST(request: Request) {
   const parsed = await parseJsonBody(request, createTopicSchema);
   if (parsed.errorResponse) return parsed.errorResponse;
 
-  const { data: subject } = await auth.supabase
-    .from("subjects")
-    .select("id")
-    .eq("id", parsed.data.subjectId)
-    .eq("user_id", auth.user.id)
-    .maybeSingle();
+  const [subjectRes, unitRes] = await Promise.all([
+    auth.supabase
+      .from("subjects")
+      .select("id")
+      .eq("id", parsed.data.subjectId)
+      .eq("user_id", auth.user.id)
+      .maybeSingle(),
+    parsed.data.unitId
+      ? auth.supabase
+          .from("units")
+          .select("id")
+          .eq("id", parsed.data.unitId)
+          .eq("subject_id", parsed.data.subjectId)
+          .maybeSingle()
+      : Promise.resolve({ data: { id: "__none__" } }),
+  ]);
 
-  if (!subject) {
+  if (!subjectRes.data) {
     return NextResponse.json({ error: "Subject not found." }, { status: 404 });
   }
 
-  if (parsed.data.unitId) {
-    const { data: unit } = await auth.supabase
-      .from("units")
-      .select("id")
-      .eq("id", parsed.data.unitId)
-      .eq("subject_id", parsed.data.subjectId)
-      .maybeSingle();
-
-    if (!unit) {
-      return NextResponse.json(
-        { error: "Selected unit does not belong to this subject." },
-        { status: 400 }
-      );
-    }
+  if (parsed.data.unitId && !unitRes.data) {
+    return NextResponse.json(
+      { error: "Selected unit does not belong to this subject." },
+      { status: 400 }
+    );
   }
 
   const { data: topic, error } = await auth.supabase
@@ -100,6 +103,12 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+
+  invalidateUserDataTags(
+    auth.user.id,
+    ["topics", "subjects", "dashboard", "schedule", "rewards", "history", "pyq"],
+    [subjectTag(parsed.data.subjectId)]
+  );
 
   return NextResponse.json({ topic }, { status: 201 });
 }

@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import {
+  invalidateUserDataTags,
+  subjectTag,
+  topicTag,
+} from "@/lib/db/cache-tags";
 import { evaluateAndUnlockAchievements } from "@/lib/db/gamification";
 import { ensureSpacedRevisionsForTopic } from "@/lib/db/revisions";
 import {
@@ -119,6 +124,21 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
   }
 
+  invalidateUserDataTags(
+    auth.user.id,
+    [
+      "topics",
+      "subjects",
+      "dashboard",
+      "schedule",
+      "revisions",
+      "rewards",
+      "history",
+      "pyq",
+    ],
+    [topicTag(topic.id), subjectTag(topic.subject_id)]
+  );
+
   return NextResponse.json({ topic, createdRevisionsCount, unlockedAchievements });
 }
 
@@ -149,6 +169,22 @@ export async function DELETE(_request: Request, context: RouteContext) {
   if (!data) {
     return NextResponse.json({ error: "Topic not found." }, { status: 404 });
   }
+
+  invalidateUserDataTags(
+    auth.user.id,
+    [
+      "topics",
+      "subjects",
+      "sessions",
+      "revisions",
+      "dashboard",
+      "schedule",
+      "rewards",
+      "history",
+      "pyq",
+    ],
+    [topicTag(data.id)]
+  );
 
   return NextResponse.json({ ok: true, id: data.id });
 }

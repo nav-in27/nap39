@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags, subjectTag } from "@/lib/db/cache-tags";
 import { createUnitSchema } from "@/lib/db/schemas";
 import { UNIT_COLUMNS } from "@/lib/db/subjects";
 
@@ -37,6 +38,12 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+
+  invalidateUserDataTags(
+    auth.user.id,
+    ["subjects", "dashboard", "schedule"],
+    [subjectTag(parsed.data.subjectId)]
+  );
 
   return NextResponse.json({ unit }, { status: 201 });
 }

@@ -1,4 +1,4 @@
--- MOT (AI Study Manager) — Stage 2 initial schema, indexes, RLS, and storage policies
+-- nap39 (AI Study Manager) — Stage 2 initial schema, indexes, RLS, and storage policies
 -- Run in the Supabase SQL Editor or via `supabase db push`.
 
 -- ============================================================================

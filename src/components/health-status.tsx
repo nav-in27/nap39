@@ -8,12 +8,19 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
-import { z } from "zod";
 import { Button } from "@/components/ui/button";
 
-const healthResponseSchema = z.object({
-  ok: z.boolean(),
-});
+function parseHealthResponse(raw: unknown): { ok: boolean } | null {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    typeof (raw as { ok?: unknown }).ok !== "boolean"
+  ) {
+    return null;
+  }
+  return { ok: (raw as { ok: boolean }).ok };
+}
 
 type HealthState =
   | { status: "loading" }
@@ -36,16 +43,16 @@ async function fetchHealthState(signal?: AbortSignal): Promise<HealthState> {
     }
 
     const raw: unknown = await response.json();
-    const parsed = healthResponseSchema.safeParse(raw);
+    const parsed = parseHealthResponse(raw);
 
-    if (!parsed.success) {
+    if (!parsed) {
       return {
         status: "error",
         message: "Unexpected response format from /api/health.",
       };
     }
 
-    if (!parsed.data.ok) {
+    if (!parsed.ok) {
       return { status: "empty" };
     }
 

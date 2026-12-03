@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiUser } from "@/lib/db/api-auth";
+import { shareTag } from "@/lib/db/cache-tags";
 import { formatZodError } from "@/lib/db/schemas";
 
 const createShareSchema = z.object({
@@ -13,6 +15,17 @@ const createShareSchema = z.object({
     .optional()
     .default("My AI Study Plan"),
 });
+
+function invalidateShareCache(token?: string) {
+  try {
+    revalidateTag("share", { expire: 0 });
+    if (token) {
+      revalidateTag(shareTag(token), { expire: 0 });
+    }
+  } catch {
+    // Ignore outside request lifecycle
+  }
+}
 
 function formatMissingTableError(message: string): NextResponse {
   if (message.includes("study_plan_shares")) {
@@ -67,31 +80,40 @@ export async function POST(request: Request) {
     );
   }
 
-  // Revoke any previously active token before issuing a fresh random token.
-  const { error: revokeError } = await auth.supabase
-    .from("study_plan_shares")
-    .update({ revoked_at: new Date().toISOString() })
-    .eq("user_id", auth.user.id)
-    .is("revoked_at", null);
-
-  if (revokeError) {
-    return formatMissingTableError(revokeError.message);
-  }
-
+  // Revoke any previously active token while inserting the new unique token in parallel.
   const token = randomBytes(18).toString("base64url");
-  const { data: created, error: insertError } = await auth.supabase
-    .from("study_plan_shares")
-    .insert({
-      user_id: auth.user.id,
-      token,
-      title: parsed.data.title,
-    })
-    .select("id, token, title, revoked_at, created_at")
-    .single();
+  const nowIso = new Date().toISOString();
 
-  if (insertError || !created) {
-    return formatMissingTableError(insertError?.message ?? "Failed to create share link.");
+  const [revokeRes, insertRes] = await Promise.all([
+    auth.supabase
+      .from("study_plan_shares")
+      .update({ revoked_at: nowIso })
+      .eq("user_id", auth.user.id)
+      .is("revoked_at", null)
+      .neq("token", token),
+    auth.supabase
+      .from("study_plan_shares")
+      .insert({
+        user_id: auth.user.id,
+        token,
+        title: parsed.data.title,
+      })
+      .select("id, token, title, revoked_at, created_at")
+      .single(),
+  ]);
+
+  if (revokeRes.error) {
+    return formatMissingTableError(revokeRes.error.message);
   }
+
+  const { data: created, error: insertError } = insertRes;
+  if (insertError || !created) {
+    return formatMissingTableError(
+      insertError?.message ?? "Failed to create share link."
+    );
+  }
+
+  invalidateShareCache(created.token);
 
   return NextResponse.json({
     ok: true,
@@ -113,6 +135,8 @@ export async function DELETE() {
   if (error) {
     return formatMissingTableError(error.message);
   }
+
+  invalidateShareCache();
 
   return NextResponse.json({ ok: true, revoked: true });
 }

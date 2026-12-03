@@ -565,7 +565,7 @@ export interface HistoryData {
 }
 
 export const appShellData: AppShellData = {
-  brandName: "MOT",
+  brandName: "nap39",
   brandSubtitle: "AI PERSONAL STUDY COMPANION",
   semesterLabel: "Fall Semester 2025 · Exam Prep",
   syncLabel: "AI SYNCED",
@@ -1242,7 +1242,7 @@ export const scheduleData: ScheduleData = {
           title: "Weekly Retrospective & Cognitive Recharge",
           room: "",
           time: "10:30 AM – 12:00 PM",
-          kind: "MOT Adaptive Schedule Review for Week 12",
+          kind: "nap39 Adaptive Schedule Review for Week 12",
         },
       ],
       footerRight: "2.5h Buffer & Rest",

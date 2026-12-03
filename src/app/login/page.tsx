@@ -3,9 +3,9 @@ import { AuthForm } from "@/components/auth/auth-form";
 import { appShellData } from "@/lib/mock";
 
 export const metadata: Metadata = {
-  title: "Log In — MOT",
+  title: "Log In — nap39",
   description:
-    "Log in to continue your MOT study journey, adaptive schedules, and active recall sessions.",
+    "Log in to continue your nap39 study journey, adaptive schedules, and active recall sessions.",
 };
 
 export default function LoginPage() {

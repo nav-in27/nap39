@@ -2,20 +2,12 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { getCachedDashboardPayload } from "@/lib/db/cached-reads";
 import { getAuthenticatedProfile, getAuthenticatedUser } from "@/lib/db/profile";
 import {
-  buildRevisionsWithContext,
-  buildWeakTopicReports,
-} from "@/lib/db/revisions";
-import {
-  buildDetailedStudySessions,
   type StudySessionWithDetails,
 } from "@/lib/db/schedule";
 import {
-  buildSubjectsWithStats,
-  buildTopicsWithSubject,
-  SUBJECT_COLUMNS,
-  TOPIC_COLUMNS,
   type SubjectWithStats,
   type TopicWithSubject,
 } from "@/lib/db/subjects";
@@ -49,97 +41,27 @@ async function DashboardContent() {
 
   try {
     const supabase = await createSupabaseServerClient();
-    const [
-      authProfile,
-      subjectsRes,
-      topicsRes,
-      sessionsRes,
-      revisionsRes,
-      quizzesRes,
-      attemptsRes,
-    ] = await Promise.all([
+    const [authProfile, dashboardPayload] = await Promise.all([
       getAuthenticatedProfile(),
-      supabase
-        .from("subjects")
-        .select(SUBJECT_COLUMNS)
-        .eq("user_id", user.id)
-        .order("exam_date", { ascending: true, nullsFirst: false })
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("topics")
-        .select(TOPIC_COLUMNS)
-        .eq("user_id", user.id)
-        .order("importance", { ascending: false })
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("study_sessions")
-        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
-        .eq("user_id", user.id)
-        .order("planned_date", { ascending: true })
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("revisions")
-        .select("id, topic_id, user_id, due_date, interval_days, stage, done, created_at")
-        .eq("user_id", user.id)
-        .order("due_date", { ascending: true })
-        .order("stage", { ascending: true }),
-      supabase
-        .from("quizzes")
-        .select("id, topic_id")
-        .eq("user_id", user.id),
-      supabase
-        .from("quiz_attempts")
-        .select("id, quiz_id, score, total, created_at")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false }),
+      getCachedDashboardPayload(supabase, user.id, todayDate),
     ]);
 
     if (authProfile) {
       userName = authProfile.profile.name;
       profileXp = authProfile.profile.xp;
       profileStreak = authProfile.profile.streak;
+    } else if (dashboardPayload.profile) {
+      userName = dashboardPayload.profile.name ?? userName;
+      profileXp = dashboardPayload.profile.xp;
+      profileStreak = dashboardPayload.profile.streak;
     }
 
     if (!authProfile?.schemaMissing) {
-      if (subjectsRes.error) {
-        throw new Error(`Unable to load subjects: ${subjectsRes.error.message}`);
-      }
-      if (topicsRes.error) {
-        throw new Error(`Unable to load topics: ${topicsRes.error.message}`);
-      }
-      if (sessionsRes.error) {
-        throw new Error(`Failed to load study sessions: ${sessionsRes.error.message}`);
-      }
-      if (revisionsRes.error) {
-        throw new Error(`Failed to load revisions: ${revisionsRes.error.message}`);
-      }
-      if (quizzesRes.error) {
-        throw new Error(`Failed to load quizzes: ${quizzesRes.error.message}`);
-      }
-      if (attemptsRes.error) {
-        throw new Error(`Failed to load quiz attempts: ${attemptsRes.error.message}`);
-      }
-
-      const subjectRows = subjectsRes.data ?? [];
-      const topicRows = topicsRes.data ?? [];
-
-      subjects = buildSubjectsWithStats(subjectRows, topicRows);
-      topics = buildTopicsWithSubject(topicRows, subjectRows);
-      sessions = buildDetailedStudySessions(
-        sessionsRes.data ?? [],
-        topics,
-        subjectRows
-      );
-      dueRevisions = buildRevisionsWithContext(
-        revisionsRes.data ?? [],
-        topics,
-        todayDate
-      ).dueRevisions;
-      weakTopics = buildWeakTopicReports(
-        topics,
-        quizzesRes.data ?? [],
-        attemptsRes.data ?? []
-      );
+      subjects = dashboardPayload.subjects;
+      topics = dashboardPayload.topics;
+      sessions = dashboardPayload.sessions;
+      dueRevisions = dashboardPayload.dueRevisions;
+      weakTopics = dashboardPayload.weakTopics;
     }
   } catch (error) {
     loadError =

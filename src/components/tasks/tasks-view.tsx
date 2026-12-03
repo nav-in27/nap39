@@ -23,13 +23,20 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useToast } from "@/components/shared/toast-provider";
+import { VirtualList } from "@/components/shared/virtual-list";
 import {
-  createTopicSchema,
-  topicStatusValues,
-  updateTopicSchema,
-} from "@/lib/db/schemas";
+  CLIENT_TOPIC_STATUS_VALUES,
+  validateCreateTopicClient,
+  validateUpdateTopicClient,
+} from "@/lib/db/client-validators";
 import type { SubjectWithStats, TopicWithSubject } from "@/lib/db/subjects";
 import type { TopicStatus } from "@/lib/db/types";
+import {
+  SWR_KEYS,
+  useInvalidateStudyCaches,
+  useSubjectsCache,
+  useTopicsCache,
+} from "@/lib/swr/use-study-data";
 
 interface TasksViewProps {
   subjects: SubjectWithStats[];
@@ -56,22 +63,23 @@ const statusTones: Record<
 };
 
 export function TasksView({
-  subjects,
+  subjects: initialSubjects,
   initialTopics,
   initialQuery = "",
   loadError = null,
 }: TasksViewProps) {
   const router = useRouter();
   const { showToast } = useToast();
-
-  const [topics, setTopics] = useState<TopicWithSubject[]>(initialTopics);
+  const invalidateStudyCaches = useInvalidateStudyCaches();
+  const { subjects } = useSubjectsCache(initialSubjects);
+  const { topics, mutateTopics } = useTopicsCache(initialTopics);
   const [query, setQuery] = useState(initialQuery);
   const [subjectFilter, setSubjectFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [newName, setNewName] = useState("");
-  const [newSubjectId, setNewSubjectId] = useState(subjects[0]?.id ?? "");
+  const [newSubjectId, setNewSubjectId] = useState(initialSubjects[0]?.id ?? "");
   const [newMinutes, setNewMinutes] = useState(30);
   const [creating, setCreating] = useState(false);
 
@@ -105,7 +113,7 @@ export function TasksView({
 
   async function handleAddTopic(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = createTopicSchema.safeParse({
+    const parsed = validateCreateTopicClient({
       subjectId: newSubjectId,
       name: newName,
       estimatedMinutes: newMinutes,
@@ -114,11 +122,32 @@ export function TasksView({
       showToast({
         variant: "error",
         title: "Validation Error",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
 
+    const subjectName =
+      subjects.find((s) => s.id === newSubjectId)?.name ?? "Subject";
+    const tempId = `optimistic-${crypto.randomUUID()}`;
+    const optimisticTopic: TopicWithSubject = {
+      id: tempId,
+      unit_id: null,
+      subject_id: parsed.data.subjectId,
+      user_id: "optimistic",
+      name: parsed.data.name,
+      difficulty: parsed.data.difficulty,
+      importance: parsed.data.importance,
+      confidence: parsed.data.confidence,
+      status: parsed.data.status,
+      estimated_minutes: parsed.data.estimatedMinutes,
+      created_at: new Date().toISOString(),
+      subjectName,
+    };
+
+    const prevList = topics;
+    void mutateTopics({ topics: [optimisticTopic, ...prevList] }, false);
+    setNewName("");
     setCreating(true);
     try {
       const res = await fetch("/api/topics", {
@@ -133,10 +162,11 @@ export function TasksView({
       if (!res.ok || !payload?.topic) {
         throw new Error(payload?.error ?? "Could not add topic.");
       }
-      const subjectName =
-        subjects.find((s) => s.id === newSubjectId)?.name ?? "Subject";
-      setTopics((prev) => [{ ...payload.topic!, subjectName }, ...prev]);
-      setNewName("");
+      void mutateTopics(
+        { topics: [{ ...payload.topic, subjectName }, ...prevList] },
+        false
+      );
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects]);
       showToast({
         variant: "success",
         title: "Topic added",
@@ -144,6 +174,8 @@ export function TasksView({
       });
       router.refresh();
     } catch (error) {
+      void mutateTopics({ topics: prevList }, false);
+      setNewName(parsed.data.name);
       showToast({
         variant: "error",
         title: "Create Failed",
@@ -159,6 +191,15 @@ export function TasksView({
     topic: TopicWithSubject,
     nextStatus: TopicStatus
   ) {
+    const prevList = topics;
+    void mutateTopics(
+      {
+        topics: prevList.map((item) =>
+          item.id === topic.id ? { ...item, status: nextStatus } : item
+        ),
+      },
+      false
+    );
     setBusyId(topic.id);
     try {
       const res = await fetch(`/api/topics/${topic.id}`, {
@@ -173,13 +214,17 @@ export function TasksView({
       if (!res.ok || !payload?.topic) {
         throw new Error(payload?.error ?? "Could not update status.");
       }
-      setTopics((prev) =>
-        prev.map((item) =>
-          item.id === topic.id
-            ? { ...payload.topic!, subjectName: item.subjectName }
-            : item
-        )
+      void mutateTopics(
+        {
+          topics: prevList.map((item) =>
+            item.id === topic.id
+              ? { ...payload.topic!, subjectName: item.subjectName }
+              : item
+          ),
+        },
+        false
       );
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects]);
       showToast({
         variant: "success",
         title: "Status updated",
@@ -187,6 +232,7 @@ export function TasksView({
       });
       router.refresh();
     } catch (error) {
+      void mutateTopics({ topics: prevList }, false);
       showToast({
         variant: "error",
         title: "Update Failed",
@@ -202,7 +248,7 @@ export function TasksView({
     event.preventDefault();
     if (!editingTopic) return;
 
-    const parsed = updateTopicSchema.safeParse({
+    const parsed = validateUpdateTopicClient({
       name: editName,
       status: editStatus,
       estimatedMinutes: editMinutes,
@@ -211,14 +257,33 @@ export function TasksView({
       showToast({
         variant: "error",
         title: "Invalid Input",
-        description: parsed.error.issues.map((i) => i.message).join(" "),
+        description: parsed.errorMessage,
       });
       return;
     }
 
+    const target = editingTopic;
+    const prevList = topics;
+    void mutateTopics(
+      {
+        topics: prevList.map((item) =>
+          item.id === target.id
+            ? {
+                ...item,
+                name: parsed.data.name ?? item.name,
+                status: parsed.data.status ?? item.status,
+                estimated_minutes:
+                  parsed.data.estimatedMinutes ?? item.estimated_minutes,
+              }
+            : item
+        ),
+      },
+      false
+    );
+    setEditingTopic(null);
     setSavingEdit(true);
     try {
-      const res = await fetch(`/api/topics/${editingTopic.id}`, {
+      const res = await fetch(`/api/topics/${target.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
@@ -230,14 +295,17 @@ export function TasksView({
       if (!res.ok || !payload?.topic) {
         throw new Error(payload?.error ?? "Could not update topic.");
       }
-      setTopics((prev) =>
-        prev.map((item) =>
-          item.id === editingTopic.id
-            ? { ...payload.topic!, subjectName: item.subjectName }
-            : item
-        )
+      void mutateTopics(
+        {
+          topics: prevList.map((item) =>
+            item.id === target.id
+              ? { ...payload.topic!, subjectName: item.subjectName }
+              : item
+          ),
+        },
+        false
       );
-      setEditingTopic(null);
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects]);
       showToast({
         variant: "success",
         title: "Topic updated",
@@ -245,6 +313,8 @@ export function TasksView({
       });
       router.refresh();
     } catch (error) {
+      void mutateTopics({ topics: prevList }, false);
+      setEditingTopic(target);
       showToast({
         variant: "error",
         title: "Save Failed",
@@ -257,6 +327,11 @@ export function TasksView({
   }
 
   async function handleDelete(topic: TopicWithSubject) {
+    const prevList = topics;
+    void mutateTopics(
+      { topics: prevList.filter((item) => item.id !== topic.id) },
+      false
+    );
     setBusyId(topic.id);
     try {
       const res = await fetch(`/api/topics/${topic.id}`, { method: "DELETE" });
@@ -266,7 +341,7 @@ export function TasksView({
         } | null;
         throw new Error(payload?.error ?? "Could not delete topic.");
       }
-      setTopics((prev) => prev.filter((item) => item.id !== topic.id));
+      invalidateStudyCaches([SWR_KEYS.topics, SWR_KEYS.subjects, SWR_KEYS.sessions]);
       showToast({
         variant: "success",
         title: "Topic deleted",
@@ -274,6 +349,7 @@ export function TasksView({
       });
       router.refresh();
     } catch (error) {
+      void mutateTopics({ topics: prevList }, false);
       showToast({
         variant: "error",
         title: "Delete Failed",
@@ -350,7 +426,7 @@ export function TasksView({
               className="h-8 rounded-xl border border-border bg-muted/60 px-3 text-xs font-medium"
             >
               <option value="all">Status: All</option>
-              {topicStatusValues.map((statusVal) => (
+              {CLIENT_TOPIC_STATUS_VALUES.map((statusVal) => (
                 <option key={statusVal} value={statusVal}>
                   {statusLabels[statusVal]}
                 </option>
@@ -458,15 +534,18 @@ export function TasksView({
           }}
         />
       ) : (
-        <div className="space-y-3">
-          {filteredTopics.map((topic) => {
+        <VirtualList
+          items={filteredTopics}
+          estimateHeight={92}
+          className="space-y-3"
+          getKey={(topic) => topic.id}
+          renderItem={(topic) => {
             const isDone =
               topic.status === "done" || topic.status === "revised";
             const isBusy = busyId === topic.id;
 
             return (
               <Card
-                key={topic.id}
                 className={cn(
                   "rounded-2xl border border-border bg-card py-4 ring-0",
                   isDone && "bg-surface-warm/50"
@@ -532,7 +611,7 @@ export function TasksView({
                       }
                       className="h-8 rounded-xl border border-border bg-muted/60 px-2.5 text-xs font-medium"
                     >
-                      {topicStatusValues.map((s) => (
+                      {CLIENT_TOPIC_STATUS_VALUES.map((s) => (
                         <option key={s} value={s}>
                           {statusLabels[s]}
                         </option>
@@ -585,8 +664,8 @@ export function TasksView({
                 </CardContent>
               </Card>
             );
-          })}
-        </div>
+          }}
+        />
       )}
 
       {/* Edit Modal */}
@@ -627,7 +706,7 @@ export function TasksView({
                     }
                     className="h-9 w-full rounded-xl border border-border bg-background px-2.5"
                   >
-                    {topicStatusValues.map((s) => (
+                    {CLIENT_TOPIC_STATUS_VALUES.map((s) => (
                       <option key={s} value={s}>
                         {statusLabels[s]}
                       </option>

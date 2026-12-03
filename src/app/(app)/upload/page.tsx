@@ -2,11 +2,12 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { UploadView } from "@/components/upload/upload-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { getCachedSubjectsWithStats } from "@/lib/db/cached-reads";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
 } from "@/lib/db/profile";
-import { listSubjectsWithStats, type SubjectWithStats } from "@/lib/db/subjects";
+import { type SubjectWithStats } from "@/lib/db/subjects";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import { uploadData } from "@/lib/mock";
 
@@ -21,7 +22,7 @@ async function UploadContent() {
 
   try {
     const supabase = await createSupabaseServerClient();
-    subjects = await listSubjectsWithStats(supabase, user.id);
+    subjects = await getCachedSubjectsWithStats(supabase, user.id);
   } catch (error) {
     if (!isMissingDatabaseSchemaError(error)) {
       loadError =

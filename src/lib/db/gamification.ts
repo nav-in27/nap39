@@ -136,13 +136,25 @@ interface AchievementEvalSnapshot {
   existingCodes: Set<string>;
 }
 
+export interface AchievementEvalOverrides {
+  xp?: number;
+  streak?: number;
+  sessions?: ReadonlyArray<{
+    planned_date: string;
+    planned_minutes: number;
+    status: StudySessionStatus;
+  }>;
+  doneRevisionsCount?: number;
+  attempts?: ReadonlyArray<{ score: number; total: number }>;
+  subjects?: ReadonlyArray<{ id: string }>;
+  topics?: ReadonlyArray<{ subject_id: string; status: TopicStatus }>;
+  existingCodes?: Set<string>;
+}
+
 async function loadAchievementEvalSnapshot(
   supabase: SupabaseClient<Database>,
   userId: string,
-  overrides?: {
-    xp?: number;
-    streak?: number;
-  }
+  overrides?: AchievementEvalOverrides
 ): Promise<AchievementEvalSnapshot> {
   const skipProfileQuery =
     overrides?.xp !== undefined && overrides?.streak !== undefined;
@@ -166,33 +178,48 @@ async function loadAchievementEvalSnapshot(
           .select("xp, streak")
           .eq("id", userId)
           .maybeSingle(),
-    supabase
-      .from("study_sessions")
-      .select("planned_date, planned_minutes, status")
-      .eq("user_id", userId),
-    supabase
-      .from("revisions")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("done", true),
-    supabase
-      .from("quiz_attempts")
-      .select("score, total")
-      .eq("user_id", userId),
-    supabase.from("subjects").select("id").eq("user_id", userId),
-    supabase.from("topics").select("subject_id, status").eq("user_id", userId),
-    supabase.from("achievements").select("code").eq("user_id", userId),
+    overrides?.sessions !== undefined
+      ? Promise.resolve({ data: overrides.sessions, error: null })
+      : supabase
+          .from("study_sessions")
+          .select("planned_date, planned_minutes, status")
+          .eq("user_id", userId),
+    overrides?.doneRevisionsCount !== undefined
+      ? Promise.resolve({ data: null, error: null })
+      : supabase
+          .from("revisions")
+          .select("id")
+          .eq("user_id", userId)
+          .eq("done", true),
+    overrides?.attempts !== undefined
+      ? Promise.resolve({ data: overrides.attempts, error: null })
+      : supabase
+          .from("quiz_attempts")
+          .select("score, total")
+          .eq("user_id", userId),
+    overrides?.subjects !== undefined
+      ? Promise.resolve({ data: overrides.subjects, error: null })
+      : supabase.from("subjects").select("id").eq("user_id", userId),
+    overrides?.topics !== undefined
+      ? Promise.resolve({ data: overrides.topics, error: null })
+      : supabase.from("topics").select("subject_id, status").eq("user_id", userId),
+    overrides?.existingCodes !== undefined
+      ? Promise.resolve({ data: null, error: null })
+      : supabase.from("achievements").select("code").eq("user_id", userId),
   ]);
 
   return {
     currentXp: overrides?.xp ?? profileRes.data?.xp ?? 0,
     currentStreak: overrides?.streak ?? profileRes.data?.streak ?? 0,
-    sessions: sessionsRes.data ?? [],
-    doneRevisionsCount: (revisionsRes.data ?? []).length,
-    attempts: attemptsRes.data ?? [],
-    subjects: subjectsRes.data ?? [],
-    topics: topicsRes.data ?? [],
-    existingCodes: new Set((existingAchRes.data ?? []).map((r) => r.code)),
+    sessions: overrides?.sessions ?? sessionsRes.data ?? [],
+    doneRevisionsCount:
+      overrides?.doneRevisionsCount ?? (revisionsRes.data ?? []).length,
+    attempts: overrides?.attempts ?? attemptsRes.data ?? [],
+    subjects: overrides?.subjects ?? subjectsRes.data ?? [],
+    topics: overrides?.topics ?? topicsRes.data ?? [],
+    existingCodes:
+      overrides?.existingCodes ??
+      new Set((existingAchRes.data ?? []).map((r) => r.code)),
   };
 }
 
@@ -250,7 +277,7 @@ function computeNewlyUnlockedFromSnapshot(
 export async function evaluateAndUnlockAchievements(
   supabase: SupabaseClient<Database>,
   userId: string,
-  knownProfile?: { xp: number; streak: number }
+  knownProfile?: AchievementEvalOverrides
 ): Promise<{
   unlockedAchievements: UnlockedAchievementSummary[];
   badgeXpAwarded: number;
@@ -292,6 +319,25 @@ export async function evaluateAndUnlockAchievements(
   };
 }
 
+export async function previewAchievementsForState(
+  supabase: SupabaseClient<Database>,
+  userId: string,
+  overrides?: AchievementEvalOverrides
+): Promise<{
+  currentXp: number;
+  newlyUnlocked: UnlockedAchievementSummary[];
+  candidateBadgeXp: number;
+}> {
+  const snapshot = await loadAchievementEvalSnapshot(supabase, userId, overrides);
+  const newlyUnlocked = computeNewlyUnlockedFromSnapshot(snapshot);
+  const candidateBadgeXp = newlyUnlocked.reduce((sum, a) => sum + a.xpReward, 0);
+  return {
+    currentXp: snapshot.currentXp,
+    newlyUnlocked,
+    candidateBadgeXp,
+  };
+}
+
 /**
  * Shared helper to credit XP from non-session events (revisions, quizzes) and
  * immediately check/unlock any eligible achievements in minimal parallel DB roundtrips.
@@ -301,13 +347,18 @@ export async function awardXpAndCheckAchievements(
   params: {
     userId: string;
     xpDelta: number;
+    overrides?: AchievementEvalOverrides;
   }
 ): Promise<{
   xpEarned: number;
   nextXp: number;
   unlockedAchievements: UnlockedAchievementSummary[];
 }> {
-  const snapshot = await loadAchievementEvalSnapshot(supabase, params.userId);
+  const snapshot = await loadAchievementEvalSnapshot(
+    supabase,
+    params.userId,
+    params.overrides
+  );
   const safeDelta = Math.max(0, Math.round(params.xpDelta));
   const nextXpBeforeBadges = snapshot.currentXp + safeDelta;
   snapshot.currentXp = nextXpBeforeBadges;

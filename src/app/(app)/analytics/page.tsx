@@ -1,17 +1,21 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { PyqAnalyticsView } from "@/components/analytics/pyq-analytics-view";
-import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { AnalyticsSkeleton } from "@/components/shared/page-skeleton";
+import {
+  getCachedLlmUsageSummary,
+  getCachedSubjectPyqAnalysis,
+  getCachedSubjectsWithStats,
+} from "@/lib/db/cached-reads";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
 } from "@/lib/db/profile";
-import { getSubjectPyqAnalysis, type SubjectPyqAnalysis } from "@/lib/db/pyq";
+import { type SubjectPyqAnalysis } from "@/lib/db/pyq";
 import { uuidParamSchema } from "@/lib/db/schemas";
-import { listSubjectsWithStats, type SubjectWithStats } from "@/lib/db/subjects";
+import { type SubjectWithStats } from "@/lib/db/subjects";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import {
-  getUserLlmUsageSummary,
   LLM_DAILY_USER_LIMIT,
   type LlmUsageAnalyticsSummary,
 } from "@/lib/llm/rate-limit";
@@ -52,10 +56,10 @@ async function AnalyticsContent({ searchParams }: PageProps) {
 
     const [loadedSubjects, usageSummary, preloadedRequestedAnalysis] =
       await Promise.all([
-        listSubjectsWithStats(supabase, user.id),
-        getUserLlmUsageSummary(supabase, user.id),
+        getCachedSubjectsWithStats(supabase, user.id),
+        getCachedLlmUsageSummary(supabase, user.id),
         requestedId
-          ? getSubjectPyqAnalysis(supabase, user.id, requestedId, 0.5)
+          ? getCachedSubjectPyqAnalysis(supabase, user.id, requestedId, 0.5)
           : Promise.resolve(null),
       ]);
     subjects = loadedSubjects;
@@ -64,7 +68,7 @@ async function AnalyticsContent({ searchParams }: PageProps) {
     if (preloadedRequestedAnalysis) {
       initialAnalysis = preloadedRequestedAnalysis;
     } else if (subjects[0]) {
-      initialAnalysis = await getSubjectPyqAnalysis(
+      initialAnalysis = await getCachedSubjectPyqAnalysis(
         supabase,
         user.id,
         subjects[0].id,
@@ -98,7 +102,7 @@ async function AnalyticsContent({ searchParams }: PageProps) {
 
 export default function AnalyticsPage({ searchParams }: PageProps) {
   return (
-    <Suspense fallback={<PageSkeleton />}>
+    <Suspense fallback={<AnalyticsSkeleton />}>
       <AnalyticsContent searchParams={searchParams} />
     </Suspense>
   );

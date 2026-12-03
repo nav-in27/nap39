@@ -27,6 +27,8 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { notifyUnlockedAchievements } from "@/components/shared/achievement-toast";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
+import type { AsyncLlmJobRecord } from "@/lib/llm/async-jobs";
+import { SWR_KEYS, topicsBySubjectKey, useInvalidateStudyCaches } from "@/lib/swr/use-study-data";
 import type {
   ParsedQuizQuestion,
   StoredFlashcardItem,
@@ -69,9 +71,43 @@ const statusTones: Record<
   revised: "dark",
 };
 
+async function pollLlmJobResult<T>(
+  jobId: string,
+  onProgress: (info: { step: string; percent: number }) => void
+): Promise<T> {
+  const maxAttempts = 120;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+      cache: "no-store",
+    });
+    const payload = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      job?: AsyncLlmJobRecord;
+    } | null;
+
+    if (!res.ok || !payload?.job) {
+      throw new Error(payload?.error ?? "Lost track of background AI job.");
+    }
+
+    const { job } = payload;
+    onProgress({ step: job.step, percent: job.percent });
+
+    if (job.status === "completed") {
+      return job.result as T;
+    }
+    if (job.status === "failed") {
+      throw new Error(job.error ?? "AI generation failed. Please click Retry.");
+    }
+  }
+  throw new Error("AI generation timed out. Please try again.");
+}
+
 export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
   const router = useRouter();
   const { showToast } = useToast();
+  const invalidateStudyCaches = useInvalidateStudyCaches();
 
   const [activeTab, setActiveTab] = useState<StudioTab>("notes_cards");
   const [topicStatus, setTopicStatus] = useState<TopicStatus>(
@@ -106,8 +142,16 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
   const [markingTopicDone, setMarkingTopicDone] = useState(false);
   const [busyRevisionId, setBusyRevisionId] = useState<string | null>(null);
   const [loadingDeck, setLoadingDeck] = useState(false);
+  const [deckProgress, setDeckProgress] = useState<{
+    step: string;
+    percent: number;
+  } | null>(null);
   const [deckError, setDeckError] = useState<string | null>(null);
   const [loadingQuiz, setLoadingQuiz] = useState(false);
+  const [quizProgress, setQuizProgress] = useState<{
+    step: string;
+    percent: number;
+  } | null>(null);
   const [quizError, setQuizError] = useState<string | null>(null);
   const [submittingQuiz, setSubmittingQuiz] = useState(false);
 
@@ -115,6 +159,8 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
   const activeCard = flashcards[cardIndex] ?? null;
 
   async function handleMarkTopicDone() {
+    const previousStatus = topicStatus;
+    setTopicStatus("done");
     setMarkingTopicDone(true);
     try {
       const response = await fetch(`/api/topics/${bundle.topic.id}`, {
@@ -135,6 +181,12 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
       }
 
       setTopicStatus(payload.topic.status);
+      invalidateStudyCaches([
+        SWR_KEYS.topics,
+        SWR_KEYS.subjects,
+        SWR_KEYS.sessions,
+        topicsBySubjectKey(bundle.topic.subject_id),
+      ]);
       showToast({
         variant: "success",
         title: "Topic marked Done",
@@ -146,6 +198,7 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
       notifyUnlockedAchievements(showToast, payload.unlockedAchievements);
       router.refresh();
     } catch (error) {
+      setTopicStatus(previousStatus);
       showToast({
         variant: "error",
         title: "Action failed",
@@ -158,9 +211,24 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
   }
 
   async function handleToggleRevision(rev: RevisionRow) {
+    const nextDone = !rev.done;
+    const previousRevisions = revisions;
+    const previousStatus = topicStatus;
+
+    const optimisticList = previousRevisions.map((item) =>
+      item.id === rev.id ? { ...item, done: nextDone } : item
+    );
+    setRevisions(optimisticList);
+    if (
+      nextDone &&
+      previousStatus === "done" &&
+      optimisticList.every((item) => item.done)
+    ) {
+      setTopicStatus("revised");
+    }
     setBusyRevisionId(rev.id);
+
     try {
-      const nextDone = !rev.done;
       const response = await fetch(`/api/revisions/${rev.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -187,6 +255,11 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
         setTopicStatus("revised");
       }
 
+      invalidateStudyCaches([
+        SWR_KEYS.topics,
+        SWR_KEYS.subjects,
+        topicsBySubjectKey(bundle.topic.subject_id),
+      ]);
       showToast({
         variant: "success",
         title: nextDone
@@ -200,6 +273,8 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
       notifyUnlockedAchievements(showToast, payload.unlockedAchievements);
       router.refresh();
     } catch (error) {
+      setRevisions(previousRevisions);
+      setTopicStatus(previousStatus);
       showToast({
         variant: "error",
         title: "Revision update failed",
@@ -213,6 +288,10 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
 
   async function handleGenerateDeck(forceRegenerate: boolean) {
     setLoadingDeck(true);
+    setDeckProgress({
+      step: "Checking saved study notes & flashcards...",
+      percent: 10,
+    });
     setDeckError(null);
     setConfirmRegenerate(false);
 
@@ -222,24 +301,43 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ forceRegenerate }),
+          body: JSON.stringify({ forceRegenerate, async: true }),
         }
       );
 
-      const payload = (await response.json()) as {
+      const initialPayload = (await response.json()) as {
         error?: string;
+        async?: boolean;
+        jobId?: string;
+        step?: string;
+        percent?: number;
         shortNotes?: string | null;
         flashcards?: StoredFlashcardItem[];
       };
 
       if (!response.ok) {
         throw new Error(
-          payload.error ?? "Could not generate notes and flashcards."
+          initialPayload.error ?? "Could not generate notes and flashcards."
         );
       }
 
-      setShortNotes(payload.shortNotes ?? null);
-      setFlashcards(payload.flashcards ?? []);
+      let resolved = initialPayload;
+      if (
+        (response.status === 202 || initialPayload.async) &&
+        initialPayload.jobId
+      ) {
+        setDeckProgress({
+          step: initialPayload.step ?? "Generating AI study deck...",
+          percent: initialPayload.percent ?? 15,
+        });
+        resolved = await pollLlmJobResult<{
+          shortNotes?: string | null;
+          flashcards?: StoredFlashcardItem[];
+        }>(initialPayload.jobId, setDeckProgress);
+      }
+
+      setShortNotes(resolved.shortNotes ?? null);
+      setFlashcards(resolved.flashcards ?? []);
       setCardIndex(0);
       setFlipped(false);
 
@@ -248,7 +346,7 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
         title: forceRegenerate
           ? "Notes & flashcards regenerated"
           : "Notes & flashcards ready",
-        description: `${(payload.flashcards ?? []).length} active-recall cards stored.`,
+        description: `${(resolved.flashcards ?? []).length} active-recall cards stored.`,
       });
       router.refresh();
     } catch (error) {
@@ -264,36 +362,65 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
       });
     } finally {
       setLoadingDeck(false);
+      setDeckProgress(null);
     }
   }
 
   async function handleGenerateQuiz() {
     setLoadingQuiz(true);
+    setQuizProgress({
+      step: "Checking stored practice quiz...",
+      percent: 10,
+    });
     setQuizError(null);
 
     try {
       const response = await fetch(`/api/topics/${bundle.topic.id}/quiz`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ async: true }),
       });
 
-      const payload = (await response.json()) as {
+      const initialPayload = (await response.json()) as {
         error?: string;
+        async?: boolean;
+        jobId?: string;
+        step?: string;
+        percent?: number;
         reused?: boolean;
         questions?: ParsedQuizQuestion[];
       };
 
-      if (!response.ok || !payload.questions) {
-        throw new Error(payload.error ?? "Could not generate quiz.");
+      if (!response.ok) {
+        throw new Error(initialPayload.error ?? "Could not generate quiz.");
       }
 
-      setQuizQuestions(payload.questions);
+      let resolved = initialPayload;
+      if (
+        (response.status === 202 || initialPayload.async) &&
+        initialPayload.jobId
+      ) {
+        setQuizProgress({
+          step: initialPayload.step ?? "Writing 5 exam-style MCQs...",
+          percent: initialPayload.percent ?? 15,
+        });
+        resolved = await pollLlmJobResult<{
+          reused?: boolean;
+          questions?: ParsedQuizQuestion[];
+        }>(initialPayload.jobId, setQuizProgress);
+      }
+
+      if (!resolved.questions) {
+        throw new Error("Could not generate quiz.");
+      }
+
+      setQuizQuestions(resolved.questions);
       setSelectedAnswers({});
       setQuizFeedback(null);
 
       showToast({
         variant: "success",
-        title: payload.reused ? "Loaded saved quiz" : "5-MCQ quiz generated",
+        title: resolved.reused ? "Loaded saved quiz" : "5-MCQ quiz generated",
         description: "Answer all 5 questions and submit to update confidence.",
       });
       router.refresh();
@@ -310,6 +437,7 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
       });
     } finally {
       setLoadingQuiz(false);
+      setQuizProgress(null);
     }
   }
 
@@ -589,9 +717,27 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
                   onAction={() => void handleGenerateDeck(false)}
                 />
                 {loadingDeck && (
-                  <div className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>Calling AI tutor and validating schema...</span>
+                  <div className="mt-4 space-y-2 text-xs text-muted-foreground">
+                    <div className="flex items-center justify-center gap-2">
+                      <Loader2 className="size-4 animate-spin" />
+                      <span>
+                        {deckProgress?.step ??
+                          "Calling AI tutor and validating schema..."}
+                      </span>
+                      {deckProgress && (
+                        <span className="font-semibold tabular-nums">
+                          {deckProgress.percent}%
+                        </span>
+                      )}
+                    </div>
+                    {deckProgress && (
+                      <div className="mx-auto h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary transition-[width] duration-300"
+                          style={{ width: `${deckProgress.percent}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
               </CardContent>
@@ -832,9 +978,27 @@ export function TopicStudyStudio({ bundle }: TopicStudyStudioProps) {
                   onAction={() => void handleGenerateQuiz()}
                 />
                 {loadingQuiz && (
-                  <div className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>Creating 5 validated MCQs with explanations...</span>
+                  <div className="mt-4 space-y-2 text-xs text-muted-foreground">
+                    <div className="flex items-center justify-center gap-2">
+                      <Loader2 className="size-4 animate-spin" />
+                      <span>
+                        {quizProgress?.step ??
+                          "Creating 5 validated MCQs with explanations..."}
+                      </span>
+                      {quizProgress && (
+                        <span className="font-semibold tabular-nums">
+                          {quizProgress.percent}%
+                        </span>
+                      )}
+                    </div>
+                    {quizProgress && (
+                      <div className="mx-auto h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary transition-[width] duration-300"
+                          style={{ width: `${quizProgress.percent}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
               </CardContent>

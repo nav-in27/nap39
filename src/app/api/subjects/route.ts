@@ -1,18 +1,17 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags } from "@/lib/db/cache-tags";
+import { getCachedSubjectsWithStats } from "@/lib/db/cached-reads";
 import { ensureUserProfile } from "@/lib/db/profile";
 import { createSubjectSchema } from "@/lib/db/schemas";
-import { listSubjectsWithStats, SUBJECT_COLUMNS } from "@/lib/db/subjects";
+import { SUBJECT_COLUMNS } from "@/lib/db/subjects";
 
 export async function GET() {
   const auth = await requireApiUser();
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const [, subjects] = await Promise.all([
-      ensureUserProfile(auth.supabase, auth.user),
-      listSubjectsWithStats(auth.supabase, auth.user.id),
-    ]);
+    const subjects = await getCachedSubjectsWithStats(auth.supabase, auth.user.id);
     return NextResponse.json({ subjects });
   } catch (error) {
     const message =
@@ -49,6 +48,15 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+
+    invalidateUserDataTags(auth.user.id, [
+      "subjects",
+      "dashboard",
+      "schedule",
+      "rewards",
+      "history",
+      "pyq",
+    ]);
 
     return NextResponse.json({ subject }, { status: 201 });
   } catch (error) {

@@ -1,4 +1,4 @@
-# MOT — AI Study Manager
+# nap39 — AI Study Manager
 
 College exam preparation workspace built on Next.js (App Router, TypeScript), Tailwind CSS, shadcn/ui, Supabase (Postgres, Auth, Storage), and free-tier LLM fallbacks (Groq, Google Gemini, OpenRouter).
 
@@ -64,7 +64,7 @@ Free-tier Supabase projects pause after 7 days of zero database traffic. A publi
 - **Endpoint**: `GET /api/keepalive` (executes `select id from public.subjects limit 1` via Postgres and returns `{ ok: true, database: "reachable", checkedAt }`).
 - **GitHub Actions Workflow**: `.github/workflows/keepalive.yml` runs on cron `0 6 */3 * *` (every 3 days at 06:00 UTC).
 - **One-Time Setup**:
-  1. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, add variable `APP_URL` set to your deployed Vercel URL (e.g., `https://mot-study-manager.vercel.app`, no trailing slash).
+  1. In GitHub repository **Settings → Secrets and variables → Actions → Variables**, add variable `APP_URL` set to your deployed Vercel URL (e.g., `https://nap39-study-manager.vercel.app`, no trailing slash).
   2. Trigger **Actions → Keep Supabase Free Tier Awake → Run workflow** once to confirm HTTP 200 `{ "ok": true }`.
 
 ---

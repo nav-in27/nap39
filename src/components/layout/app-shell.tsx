@@ -68,6 +68,7 @@ function SidebarNavItems({
           <Link
             key={item.href}
             href={item.href}
+            prefetch={true}
             onClick={onNavigate}
             className={cn(
               "flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors",
@@ -133,6 +134,7 @@ function MobileBottomNavItems({
           <Link
             key={item.href}
             href={item.href}
+            prefetch={true}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition-colors",
               isActive
@@ -460,7 +462,7 @@ export function AppShell({
               <div>
                 <h2 className="text-base font-semibold">Workspace Settings</h2>
                 <p className="text-xs text-muted-foreground">
-                  Account &amp; appearance controls for MOT.
+                  Account &amp; appearance controls for nap39.
                 </p>
               </div>
               <button

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified launcher for MOT (AI Study Manager).
+"""Unified launcher for nap39 (AI Study Manager).
 
 Usage:
     python start_project.py              # Start Next.js dev server and open app
@@ -136,8 +136,8 @@ def is_port_in_use(host: str, port: int) -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
-def check_existing_mot_server(host: str, port: int) -> bool:
-    """Return True if an active MOT server already responds cleanly on this port."""
+def check_existing_nap39_server(host: str, port: int) -> bool:
+    """Return True if an active nap39 server already responds cleanly on this port."""
     hosts_to_check = list(dict.fromkeys([host, "localhost", "127.0.0.1"]))
     for candidate_host in hosts_to_check:
         status, payload = fetch_json(
@@ -193,8 +193,8 @@ def wait_and_open_browser(
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             return
-        if check_existing_mot_server(host, port):
-            print(f"\n[ready] MOT is running at {browser_url}")
+        if check_existing_nap39_server(host, port):
+            print(f"\n[ready] nap39 is running at {browser_url}")
             report_keepalive_status(host, port)
             if open_browser:
                 webbrowser.open(browser_url)
@@ -208,11 +208,12 @@ def wait_and_open_browser(
 
 
 def run_preflight_checks(root: Path, npm_exe: str, npx_exe: str) -> int:
-    """Execute TypeScript check, unit tests, and ESLint."""
+    """Execute TypeScript check, unit tests, ESLint, and production perf budget checks."""
     commands = [
         ("TypeScript check", [npx_exe, "tsc", "--noEmit"]),
         ("Unit test suite", [npm_exe, "test"]),
         ("ESLint", [npm_exe, "run", "lint"]),
+        ("Production build & perf budget check", [npm_exe, "run", "build"]),
     ]
     for label, cmd in commands:
         print(f"\n[check] Running {label}...")
@@ -228,7 +229,7 @@ def run_preflight_checks(root: Path, npm_exe: str, npx_exe: str) -> int:
 def parse_args() -> argparse.Namespace:
     """Parse command-line options for the launcher."""
     parser = argparse.ArgumentParser(
-        description="Start MOT (AI Personal Study Companion)."
+        description="Start nap39 (AI Personal Study Companion)."
     )
     parser.add_argument(
         "--host",
@@ -265,7 +266,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
-    """Run preflight checks and launch the MOT Next.js application."""
+    """Run preflight checks and launch the nap39 Next.js application."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     args = parse_args()
@@ -279,8 +280,8 @@ def main() -> int:
         return run_preflight_checks(PROJECT_ROOT, npm_exe, npx_exe)
 
     browser_url = f"http://localhost:{args.port}"
-    if check_existing_mot_server(args.host, args.port):
-        print(f"[info] MOT is already running at {browser_url}.")
+    if check_existing_nap39_server(args.host, args.port):
+        print(f"[info] nap39 is already running at {browser_url}.")
         report_keepalive_status("localhost", args.port)
         if not args.no_browser:
             webbrowser.open(browser_url)
@@ -325,7 +326,7 @@ def main() -> int:
         ]
         mode_label = "development"
 
-    print(f"[start] Launching MOT ({mode_label}) at {browser_url}...")
+    print(f"[start] Launching nap39 ({mode_label}) at {browser_url}...")
 
     popen_kwargs: dict[str, Any] = {"cwd": PROJECT_ROOT}
     if platform.system() == "Windows":
@@ -345,7 +346,7 @@ def main() -> int:
     try:
         return proc.wait()
     except KeyboardInterrupt:
-        print("\n[stop] Shutting down MOT server...")
+        print("\n[stop] Shutting down nap39 server...")
         terminate_process_tree(proc)
         return 0
 

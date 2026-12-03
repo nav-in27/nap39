@@ -2,6 +2,7 @@ import { cache } from "react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { connection } from "next/server";
 import { z } from "zod";
+import { getCachedUserProfileRow } from "./cached-reads";
 import { isSupabaseConfigured } from "./env";
 import { getVerifiedServerUser } from "./fast-auth";
 import { createSupabaseServerClient } from "./supabase-server";
@@ -151,6 +152,22 @@ const resolveRequestProfile = cache(
     const user = await resolveRequestUser();
     if (!user) {
       return null;
+    }
+
+    const cachedProfile = await getCachedUserProfileRow(user.id);
+    if (cachedProfile) {
+      return {
+        user,
+        schemaMissing: false,
+        profile: {
+          id: cachedProfile.id,
+          email: user.email ?? null,
+          name: cachedProfile.name ?? deriveProfileName(user),
+          xp: cachedProfile.xp,
+          streak: cachedProfile.streak,
+          lastActiveDate: cachedProfile.last_active_date,
+        },
+      };
     }
 
     const supabase = await createSupabaseServerClient();

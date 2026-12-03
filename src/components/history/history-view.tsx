@@ -30,6 +30,7 @@ import { KpiCard } from "@/components/shared/kpi-card";
 import { StaggerGrid, StaggerItem } from "@/components/shared/motion";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { VirtualList } from "@/components/shared/virtual-list";
 import type { HistoryData, HistoryRecord } from "@/lib/mock";
 
 interface HistoryViewProps {
@@ -124,11 +125,11 @@ export function HistoryView({ data, loadError = null }: HistoryViewProps) {
               const url = URL.createObjectURL(blob);
               const link = document.createElement("a");
               link.href = url;
-              link.download = "mot-study-history.json";
+              link.download = "nap39-study-history.json";
               link.click();
               URL.revokeObjectURL(url);
               setExportNotice(
-                `Exported ${filteredRecords.length} history record${filteredRecords.length === 1 ? "" : "s"} to mot-study-history.json.`
+                `Exported ${filteredRecords.length} history record${filteredRecords.length === 1 ? "" : "s"} to nap39-study-history.json.`
               );
             }}
             className="h-9 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"
@@ -292,13 +293,17 @@ export function HistoryView({ data, loadError = null }: HistoryViewProps) {
                     <StatusBadge label={group.summaryPill} tone="sage" />
                   </div>
 
-                  <div className="relative space-y-3 border-l-2 border-border pl-5">
-                    {groupItems.map((record) => {
+                  <div className="relative border-l-2 border-border pl-5">
+                    <VirtualList
+                      items={groupItems}
+                      estimateHeight={136}
+                      className="space-y-3"
+                      getKey={(record) => record.id}
+                      renderItem={(record) => {
                       const isSelected = activeRecord?.id === record.id;
 
                       return (
                         <button
-                          key={record.id}
                           type="button"
                           onClick={() => setSelectedRecordId(record.id)}
                           className={cn(
@@ -428,8 +433,9 @@ export function HistoryView({ data, loadError = null }: HistoryViewProps) {
                           )}
                         </button>
                       );
-                    })}
-                  </div>
+                    }}
+                  />
+                </div>
                 </section>
               );
             })

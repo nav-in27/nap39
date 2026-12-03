@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
+import { invalidateUserDataTags } from "@/lib/db/cache-tags";
 import { listSubjectsAndTopics } from "@/lib/db/subjects";
 import type { StudySessionInsert, StudySessionRow } from "@/lib/db/types";
 import {
@@ -142,6 +143,14 @@ export async function POST(request: Request) {
 
         savedSessions = inserted ?? [];
       }
+
+      invalidateUserDataTags(auth.user.id, [
+        "sessions",
+        "schedule",
+        "dashboard",
+        "rewards",
+        "history",
+      ]);
     }
 
     return NextResponse.json({

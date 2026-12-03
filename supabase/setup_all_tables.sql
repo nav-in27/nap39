@@ -1,7 +1,7 @@
-﻿-- MOT Combined Setup Script (001 through 004)
+-- nap39 Combined Setup Script (001 through 004)
 -- Safe to run once in Supabase Dashboard -> SQL Editor
 
--- MOT (AI Study Manager) â€” Stage 2 initial schema, indexes, RLS, and storage policies
+-- nap39 (AI Study Manager) â€” Stage 2 initial schema, indexes, RLS, and storage policies
 -- Run in the Supabase SQL Editor or via `supabase db push`.
 
 -- ============================================================================
@@ -928,3 +928,24 @@ create policy "llm_usage_logs_insert_own"
   to authenticated
   with check (user_id = (select auth.uid()));
 
+
+
+-- Stage 15: Additional composite indexes eliminating history, session-per-topic, and PYQ classification scans
+
+create index if not exists idx_study_sessions_user_topic
+  on public.study_sessions (user_id, topic_id);
+
+create index if not exists idx_study_sessions_user_created
+  on public.study_sessions (user_id, created_at desc);
+
+create index if not exists idx_revisions_user_created
+  on public.revisions (user_id, created_at desc);
+
+create index if not exists idx_achievements_user_unlocked
+  on public.achievements (user_id, unlocked_at desc);
+
+create index if not exists idx_pyq_questions_subject_topic
+  on public.pyq_questions (subject_id, topic_id);
+
+create index if not exists idx_llm_usage_logs_user_created
+  on public.llm_usage_logs (user_id, created_at desc);

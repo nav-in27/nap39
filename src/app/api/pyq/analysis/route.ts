@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/db/api-auth";
-import { getSubjectPyqAnalysis } from "@/lib/db/pyq";
+import { getCachedSubjectPyqAnalysis } from "@/lib/db/cached-reads";
 import { formatZodError, uuidParamSchema } from "@/lib/db/schemas";
 
 export async function GET(request: Request) {
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
       : 0.5;
 
   try {
-    const analysis = await getSubjectPyqAnalysis(
+    const analysis = await getCachedSubjectPyqAnalysis(
       auth.supabase,
       auth.user.id,
       parsedId.data,

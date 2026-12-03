@@ -1,16 +1,17 @@
-import { z } from "zod";
+export type SupabasePublicEnv = {
+  url: string;
+  anonKey: string;
+};
 
-const supabasePublicEnvSchema = z.object({
-  url: z.url("NEXT_PUBLIC_SUPABASE_URL must be a valid URL."),
-  anonKey: z
-    .string()
-    .min(
-      1,
-      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) is required."
-    ),
-});
-
-export type SupabasePublicEnv = z.infer<typeof supabasePublicEnvSchema>;
+function isValidHttpUrl(value: string | undefined): value is string {
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 function readPublicEnvValues() {
   return {
@@ -24,9 +25,11 @@ function readPublicEnvValues() {
 /**
  * Returns true when public Supabase environment variables are present and valid.
  * Uses direct member expressions so Next.js can inline NEXT_PUBLIC_* values on the client.
+ * Kept Zod-free so importing from browser components does not pull Zod into client bundles.
  */
 export function isSupabaseConfigured(): boolean {
-  return supabasePublicEnvSchema.safeParse(readPublicEnvValues()).success;
+  const { url, anonKey } = readPublicEnvValues();
+  return isValidHttpUrl(url) && typeof anonKey === "string" && anonKey.length > 0;
 }
 
 /**
@@ -34,16 +37,23 @@ export function isSupabaseConfigured(): boolean {
  * Reads direct `NEXT_PUBLIC_*` member expressions so Next.js can inline them for client bundles.
  */
 export function getSupabasePublicEnv(): SupabasePublicEnv {
-  const parsed = supabasePublicEnvSchema.safeParse(readPublicEnvValues());
+  const { url, anonKey } = readPublicEnvValues();
+  const issues: string[] = [];
 
-  if (!parsed.success) {
-    const details = parsed.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; ");
-    throw new Error(
-      `Invalid Supabase public environment configuration: ${details}`
+  if (!isValidHttpUrl(url)) {
+    issues.push("url: NEXT_PUBLIC_SUPABASE_URL must be a valid URL.");
+  }
+  if (!anonKey || anonKey.length === 0) {
+    issues.push(
+      "anonKey: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) is required."
     );
   }
 
-  return parsed.data;
+  if (issues.length > 0) {
+    throw new Error(
+      `Invalid Supabase public environment configuration: ${issues.join("; ")}`
+    );
+  }
+
+  return { url: url as string, anonKey: anonKey as string };
 }

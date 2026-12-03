@@ -5,12 +5,12 @@ import { SubjectDetailView } from "@/components/subjects/subject-detail-view";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Button } from "@/components/ui/button";
+import { getCachedSubjectDetail } from "@/lib/db/cached-reads";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
 } from "@/lib/db/profile";
 import { uuidParamSchema } from "@/lib/db/schemas";
-import { getSubjectDetail } from "@/lib/db/subjects";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 
 type PageProps = {
@@ -46,7 +46,7 @@ async function SubjectDetailContent({
   let loadError: string | null = null;
   try {
     const supabase = await createSupabaseServerClient();
-    detail = await getSubjectDetail(supabase, user.id, parsedId.data);
+    detail = await getCachedSubjectDetail(supabase, user.id, parsedId.data);
   } catch (error) {
     if (isMissingDatabaseSchemaError(error)) {
       return (

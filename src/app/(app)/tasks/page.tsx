@@ -2,12 +2,12 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { TasksView } from "@/components/tasks/tasks-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { getCachedSubjectsAndTopics } from "@/lib/db/cached-reads";
 import {
   getAuthenticatedUser,
   isMissingDatabaseSchemaError,
 } from "@/lib/db/profile";
 import {
-  listSubjectsAndTopics,
   type SubjectWithStats,
   type TopicWithSubject,
 } from "@/lib/db/subjects";
@@ -29,7 +29,7 @@ async function TasksContent({ searchParams }: PageProps) {
 
   try {
     const supabase = await createSupabaseServerClient();
-    const loaded = await listSubjectsAndTopics(supabase, user.id);
+    const loaded = await getCachedSubjectsAndTopics(supabase, user.id);
     subjects = loaded.subjects;
     topics = loaded.topics;
   } catch (error) {

@@ -23,8 +23,8 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
+import { VirtualList } from "@/components/shared/virtual-list";
 import type { SubjectPyqAnalysis } from "@/lib/db/pyq";
-import { createSupabaseBrowserClient } from "@/lib/db/supabase-browser";
 import type { SubjectWithStats } from "@/lib/db/subjects";
 import type { LlmUsageAnalyticsSummary } from "@/lib/llm/rate-limit";
 import type { KpiMetric } from "@/lib/mock";
@@ -196,6 +196,9 @@ export function PyqAnalyticsView({
     try {
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
       const storagePath = `${userId}/pyq/${Date.now()}-${safeName}`;
+      const { createSupabaseBrowserClient } = await import(
+        "@/lib/db/supabase-browser"
+      );
       const supabase = createSupabaseBrowserClient();
 
       const { error: uploadError } = await supabase.storage
@@ -697,10 +700,13 @@ export function PyqAnalyticsView({
                         {(threshold * 100).toFixed(0)}% similarity threshold. Try lowering the threshold slider above.
                       </p>
                     ) : (
-                      <div className="space-y-3">
-                        {analysis.repeatedGroups.map((group) => (
+                      <VirtualList
+                        items={analysis.repeatedGroups}
+                        estimateHeight={132}
+                        className="space-y-3"
+                        getKey={(group) => group.groupId}
+                        renderItem={(group) => (
                           <div
-                            key={group.groupId}
                             className="space-y-2 rounded-xl border border-border bg-surface-warm/45 p-4 text-xs"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -756,8 +762,8 @@ export function PyqAnalyticsView({
                               ))}
                             </ul>
                           </div>
-                        ))}
-                      </div>
+                        )}
+                      />
                     )}
                   </CardContent>
                 </Card>
@@ -794,8 +800,12 @@ export function PyqAnalyticsView({
                           Add syllabus topics to this subject to track topic-by-topic frequency.
                         </p>
                       ) : (
-                        <div className="space-y-3">
-                          {analysis.topicFrequencies.map((item) => {
+                        <VirtualList
+                          items={analysis.topicFrequencies}
+                          estimateHeight={84}
+                          className="space-y-3"
+                          getKey={(item) => item.topicId}
+                          renderItem={(item) => {
                             const widthPct = Math.round(
                               (item.questionCount / maxTopicQuestions) * 100
                             );
@@ -804,7 +814,6 @@ export function PyqAnalyticsView({
 
                             return (
                               <div
-                                key={item.topicId}
                                 className="space-y-1.5 rounded-xl border border-border bg-surface-warm/40 p-3 text-xs"
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -858,8 +867,8 @@ export function PyqAnalyticsView({
                                 </div>
                               </div>
                             );
-                          })}
-                        </div>
+                          }}
+                        />
                       )}
                     </CardContent>
                   </Card>

@@ -27,8 +27,10 @@ import {
 } from "@/lib/parsers/coverage";
 import {
   normalizeComparisonKey,
-  type ExtractedTopic,
-  type ExtractedUnit,
+} from "@/lib/parsers/similarity";
+import type {
+  ExtractedTopic,
+  ExtractedUnit,
 } from "@/lib/parsers/merge-syllabus";
 
 interface SyllabusReviewProps {

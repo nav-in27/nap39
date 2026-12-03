@@ -106,23 +106,28 @@ export async function ensureSpacedRevisionsForTopic(
     userId: string;
     topicId: string;
     completedDate: string;
+    existingRevisions?: ReadonlyArray<{ interval_days: number; done: boolean }>;
   }
 ): Promise<RevisionRow[]> {
-  const { data: existing, error: fetchError } = await supabase
-    .from("revisions")
-    .select("interval_days, done")
-    .eq("user_id", params.userId)
-    .eq("topic_id", params.topicId);
+  let existing = params.existingRevisions;
+  if (!existing) {
+    const { data: fetched, error: fetchError } = await supabase
+      .from("revisions")
+      .select("interval_days, done")
+      .eq("user_id", params.userId)
+      .eq("topic_id", params.topicId);
 
-  if (fetchError) {
-    throw new Error(`Failed to check spaced revisions: ${fetchError.message}`);
+    if (fetchError) {
+      throw new Error(`Failed to check spaced revisions: ${fetchError.message}`);
+    }
+    existing = fetched ?? [];
   }
 
   const inserts = buildSpacedRevisionEntries({
     topicId: params.topicId,
     userId: params.userId,
     completedDate: params.completedDate,
-    existingRevisions: existing ?? [],
+    existingRevisions: [...existing],
   });
 
   if (inserts.length === 0) {

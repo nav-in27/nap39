@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseJsonBody, requireApiUser } from "@/lib/db/api-auth";
-import { evaluateAndUnlockAchievements } from "@/lib/db/gamification";
+import { invalidateUserDataTags, topicTag } from "@/lib/db/cache-tags";
+import { previewAchievementsForState } from "@/lib/db/gamification";
 import { ensureSpacedRevisionsForTopic } from "@/lib/db/revisions";
 import {
   buildDetailedStudySessions,
@@ -90,10 +91,12 @@ export async function PATCH(request: Request, context: RouteContext) {
     actionPayload.todayDate ?? localDate ?? formatUtcDateIso(new Date());
   const activityDate = localDate ?? todayDate;
 
-  // 1. Load target session cleanly (verifying RLS/ownership)
+  // 1. Load target session + linked topic in one joined roundtrip
   const { data: existingSession, error: fetchError } = await auth.supabase
     .from("study_sessions")
-    .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
+    .select(
+      "id, user_id, topic_id, planned_date, planned_minutes, status, created_at, topics(id, difficulty, importance, status, estimated_minutes)"
+    )
     .eq("id", parsedId.data)
     .eq("user_id", auth.user.id)
     .maybeSingle();
@@ -112,53 +115,72 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
+  const joinedTopic = Array.isArray(existingSession.topics)
+    ? (existingSession.topics[0] ?? null)
+    : existingSession.topics;
+
   const nextStatus = mapActionToStatus(action);
 
-  // 2. Handle "done": update session + topic status + XP + daily streak
+  // 2. Handle "done": update session + topic status + XP + daily streak + achievements
   if (action === "done") {
-    const [topicRes, profileRes, topicSessionsRes, todayDoneRes] =
-      await Promise.all([
-        auth.supabase
-          .from("topics")
-          .select("id, difficulty, importance, status, estimated_minutes")
-          .eq("id", existingSession.topic_id)
-          .eq("user_id", auth.user.id)
-          .maybeSingle(),
-        auth.supabase
-          .from("profiles")
-          .select("id, xp, streak, last_active_date")
-          .eq("id", auth.user.id)
-          .maybeSingle(),
-        auth.supabase
-          .from("study_sessions")
-          .select("id, planned_minutes, status")
-          .eq("user_id", auth.user.id)
-          .eq("topic_id", existingSession.topic_id),
-        auth.supabase
-          .from("study_sessions")
-          .select("id, planned_minutes")
-          .eq("user_id", auth.user.id)
-          .eq("status", "done")
-          .eq("planned_date", activityDate),
-      ]);
+    const [
+      profileRes,
+      userSessionsRes,
+      revisionsRes,
+      attemptsRes,
+      subjectsRes,
+      topicsRes,
+      existingAchRes,
+    ] = await Promise.all([
+      auth.supabase
+        .from("profiles")
+        .select("id, xp, streak, last_active_date")
+        .eq("id", auth.user.id)
+        .maybeSingle(),
+      auth.supabase
+        .from("study_sessions")
+        .select("id, topic_id, planned_date, planned_minutes, status")
+        .eq("user_id", auth.user.id),
+      auth.supabase
+        .from("revisions")
+        .select("topic_id, interval_days, done")
+        .eq("user_id", auth.user.id),
+      auth.supabase
+        .from("quiz_attempts")
+        .select("score, total")
+        .eq("user_id", auth.user.id),
+      auth.supabase.from("subjects").select("id").eq("user_id", auth.user.id),
+      auth.supabase
+        .from("topics")
+        .select("id, subject_id, status")
+        .eq("user_id", auth.user.id),
+      auth.supabase.from("achievements").select("code").eq("user_id", auth.user.id),
+    ]);
 
     if (
-      topicRes.error ||
       profileRes.error ||
-      topicSessionsRes.error ||
-      todayDoneRes.error
+      userSessionsRes.error ||
+      revisionsRes.error ||
+      attemptsRes.error ||
+      subjectsRes.error ||
+      topicsRes.error ||
+      existingAchRes.error
     ) {
       const msg =
-        topicRes.error?.message ??
         profileRes.error?.message ??
-        topicSessionsRes.error?.message ??
-        todayDoneRes.error?.message ??
+        userSessionsRes.error?.message ??
+        revisionsRes.error?.message ??
+        attemptsRes.error?.message ??
+        subjectsRes.error?.message ??
+        topicsRes.error?.message ??
+        existingAchRes.error?.message ??
         "Database error";
       return NextResponse.json({ error: msg }, { status: 500 });
     }
 
-    const topicRow = topicRes.data;
+    const topicRow = joinedTopic;
     const profileRow = profileRes.data;
+    const allUserSessions = userSessionsRes.data ?? [];
 
     // Avoid granting duplicate XP if the session was already marked done
     if (existingSession.status === "done") {
@@ -177,6 +199,12 @@ export async function PATCH(request: Request, context: RouteContext) {
         );
       }
 
+      invalidateUserDataTags(
+        auth.user.id,
+        ["sessions", "schedule", "dashboard"],
+        [topicTag(existingSession.topic_id)]
+      );
+
       return NextResponse.json({
         ok: true,
         action,
@@ -194,11 +222,18 @@ export async function PATCH(request: Request, context: RouteContext) {
       });
     }
 
-    const completedMinutesBeforeToday = (todayDoneRes.data ?? [])
-      .filter((row) => row.id !== existingSession.id)
+    const completedMinutesBeforeToday = allUserSessions
+      .filter(
+        (row) =>
+          row.status === "done" &&
+          row.planned_date === activityDate &&
+          row.id !== existingSession.id
+      )
       .reduce((sum, row) => sum + row.planned_minutes, 0);
 
-    const allTopicSessions = topicSessionsRes.data ?? [];
+    const allTopicSessions = allUserSessions.filter(
+      (row) => row.topic_id === existingSession.topic_id
+    );
     const doneMinutesIncludingCurrent = allTopicSessions.reduce(
       (sum, row) => {
         if (row.id === existingSession.id || row.status === "done") {
@@ -238,38 +273,74 @@ export async function PATCH(request: Request, context: RouteContext) {
       rewards.nextTopicStatus === "done" &&
       topicRow!.status !== "done";
 
-    const [sessionUpdateRes, topicUpdateRes, profileUpdateRes] = await Promise.all([
-      auth.supabase
-        .from("study_sessions")
-        .update({ status: "done" })
-        .eq("id", existingSession.id)
-        .eq("user_id", auth.user.id)
-        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
-        .single(),
-      topicRow
-        ? auth.supabase
-            .from("topics")
-            .update({ status: rewards.nextTopicStatus })
-            .eq("id", topicRow.id)
-            .eq("user_id", auth.user.id)
-        : Promise.resolve({ error: null }),
-      auth.supabase.from("profiles").upsert(
-        {
-          id: auth.user.id,
-          xp: rewards.nextXp,
-          streak: rewards.nextStreak,
-          last_active_date: rewards.nextLastActiveDate,
-        },
-        { onConflict: "id" }
-      ),
-      shouldCreateRevisions
-        ? ensureSpacedRevisionsForTopic(auth.supabase, {
-            userId: auth.user.id,
-            topicId: topicRow!.id,
-            completedDate: activityDate,
-          }).catch(() => [])
-        : Promise.resolve([]),
-    ]);
+    const allRevisions = revisionsRes.data ?? [];
+    const topicExistingRevisions = allRevisions.filter(
+      (r) => r.topic_id === existingSession.topic_id
+    );
+    const doneRevisionsCount = allRevisions.filter((r) => r.done).length;
+
+    const updatedSnapshotSessions = allUserSessions.map((s) =>
+      s.id === existingSession.id ? { ...s, status: "done" as const } : s
+    );
+    const updatedSnapshotTopics = (topicsRes.data ?? []).map((t) =>
+      topicRow && t.id === topicRow.id ? { ...t, status: rewards.nextTopicStatus } : t
+    );
+
+    const achPreview = await previewAchievementsForState(auth.supabase, auth.user.id, {
+      xp: rewards.nextXp,
+      streak: rewards.nextStreak,
+      sessions: updatedSnapshotSessions,
+      doneRevisionsCount,
+      attempts: attemptsRes.data ?? [],
+      subjects: subjectsRes.data ?? [],
+      topics: updatedSnapshotTopics,
+      existingCodes: new Set((existingAchRes.data ?? []).map((a) => a.code)),
+    });
+
+    const finalXp = rewards.nextXp + achPreview.candidateBadgeXp;
+
+    const [sessionUpdateRes, topicUpdateRes, profileUpdateRes, achInsertRes] =
+      await Promise.all([
+        auth.supabase
+          .from("study_sessions")
+          .update({ status: "done" })
+          .eq("id", existingSession.id)
+          .eq("user_id", auth.user.id)
+          .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
+          .single(),
+        topicRow
+          ? auth.supabase
+              .from("topics")
+              .update({ status: rewards.nextTopicStatus })
+              .eq("id", topicRow.id)
+              .eq("user_id", auth.user.id)
+          : Promise.resolve({ error: null }),
+        auth.supabase.from("profiles").upsert(
+          {
+            id: auth.user.id,
+            xp: finalXp,
+            streak: rewards.nextStreak,
+            last_active_date: rewards.nextLastActiveDate,
+          },
+          { onConflict: "id" }
+        ),
+        achPreview.newlyUnlocked.length > 0
+          ? auth.supabase.from("achievements").insert(
+              achPreview.newlyUnlocked.map((ach) => ({
+                user_id: auth.user.id,
+                code: ach.code,
+              }))
+            )
+          : Promise.resolve({ error: null }),
+        shouldCreateRevisions
+          ? ensureSpacedRevisionsForTopic(auth.supabase, {
+              userId: auth.user.id,
+              topicId: topicRow!.id,
+              completedDate: activityDate,
+              existingRevisions: topicExistingRevisions,
+            }).catch(() => [])
+          : Promise.resolve([]),
+      ]);
 
     const { data: updatedSession, error: updateSessError } = sessionUpdateRes;
     if (updateSessError || !updatedSession) {
@@ -291,10 +362,26 @@ export async function PATCH(request: Request, context: RouteContext) {
       );
     }
 
-    const achSummary = await evaluateAndUnlockAchievements(
-      auth.supabase,
+    const unlockedAchievements =
+      achInsertRes && !achInsertRes.error ? achPreview.newlyUnlocked : [];
+    const badgeXpAwarded = unlockedAchievements.reduce(
+      (sum, a) => sum + a.xpReward,
+      0
+    );
+
+    invalidateUserDataTags(
       auth.user.id,
-      { xp: rewards.nextXp, streak: rewards.nextStreak }
+      [
+        "sessions",
+        "schedule",
+        "dashboard",
+        "topics",
+        "revisions",
+        "rewards",
+        "history",
+        "profile",
+      ],
+      [topicTag(existingSession.topic_id)]
     );
 
     return NextResponse.json({
@@ -303,10 +390,10 @@ export async function PATCH(request: Request, context: RouteContext) {
       session: updatedSession,
       rewards: {
         ...rewards,
-        xpEarned: rewards.xpEarned + achSummary.badgeXpAwarded,
-        nextXp: achSummary.totalXp,
+        xpEarned: rewards.xpEarned + badgeXpAwarded,
+        nextXp: rewards.nextXp + badgeXpAwarded,
       },
-      unlockedAchievements: achSummary.unlockedAchievements,
+      unlockedAchievements,
     });
   }
 
@@ -327,6 +414,12 @@ export async function PATCH(request: Request, context: RouteContext) {
       );
     }
 
+    invalidateUserDataTags(
+      auth.user.id,
+      ["sessions", "schedule", "dashboard", "rewards", "history"],
+      [topicTag(existingSession.topic_id)]
+    );
+
     return NextResponse.json({
       ok: true,
       action,
@@ -334,24 +427,16 @@ export async function PATCH(request: Request, context: RouteContext) {
     });
   }
 
-  // 4. Handle "missed" or "skip": mark session and recalculate remaining horizon cleanly
-  const { data: updatedSession, error: markError } = await auth.supabase
-    .from("study_sessions")
-    .update({ status: nextStatus })
-    .eq("id", existingSession.id)
-    .eq("user_id", auth.user.id)
-    .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
-    .single();
-
-  if (markError || !updatedSession) {
-    return NextResponse.json(
-      { error: `Failed to update study session: ${markError?.message ?? "Unknown"}` },
-      { status: 500 }
-    );
-  }
-
+  // 4. Handle "missed" or "skip": mark session and load recalculation state in parallel
   try {
-    const [{ subjects, topics }, sessionsRes] = await Promise.all([
+    const [markRes, subjectTopics, sessionsRes] = await Promise.all([
+      auth.supabase
+        .from("study_sessions")
+        .update({ status: nextStatus })
+        .eq("id", existingSession.id)
+        .eq("user_id", auth.user.id)
+        .select("id, user_id, topic_id, planned_date, planned_minutes, status, created_at")
+        .single(),
       listSubjectsAndTopics(auth.supabase, auth.user.id),
       auth.supabase
         .from("study_sessions")
@@ -361,14 +446,27 @@ export async function PATCH(request: Request, context: RouteContext) {
         .order("created_at", { ascending: true }),
     ]);
 
+    if (markRes.error || !markRes.data) {
+      return NextResponse.json(
+        { error: `Failed to update study session: ${markRes.error?.message ?? "Unknown"}` },
+        { status: 500 }
+      );
+    }
+
     if (sessionsRes.error) {
       throw new Error(
         `Failed to load study sessions: ${sessionsRes.error.message}`
       );
     }
 
+    const updatedSession = markRes.data;
+    const { subjects, topics } = subjectTopics;
+    const mergedSessionRows = (sessionsRes.data ?? []).map((row) =>
+      row.id === updatedSession.id ? updatedSession : row
+    );
+
     const allSessions = buildDetailedStudySessions(
-      sessionsRes.data ?? [],
+      mergedSessionRows,
       topics,
       subjects
     );
@@ -491,6 +589,14 @@ export async function PATCH(request: Request, context: RouteContext) {
       recalcResult.newPlan.sessions,
       fullDayConfig
     );
+
+    invalidateUserDataTags(auth.user.id, [
+      "sessions",
+      "schedule",
+      "dashboard",
+      "rewards",
+      "history",
+    ]);
 
     return NextResponse.json({
       ok: true,
